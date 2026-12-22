@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import type { Certificate, DnsAccount, AcmeAccount } from '@/api/modules/cert'
-import { certApi, parseAltDomains } from '@/api/modules/cert'
-import YdDataTable from '@/components/YdDataTable/index.vue'
-import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
-import siteApi from '@/api/modules/site'
+import type { AcmeAccount, Certificate, ChallengeType, DnsAccount } from '@/api/modules/cert'
 import type { SiteItem } from '@/api/modules/site'
-import { i18n, tr } from '@/locales'
+import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
+import { certApi, parseAltDomains } from '@/api/modules/cert'
+import siteApi from '@/api/modules/site'
+import YdDataTable from '@/components/YdDataTable/index.vue'
 import { useTaskJob } from '@/composables/useTaskJob'
+import { i18n, tr } from '@/locales'
 
 // B23 证书管理页（对齐 1Panel「网站 → 证书」）：
-// 申请（ACME/DNS 挑战）/ 上传 / 自签 / DNS 账户 / ACME 账户 + 证书全生命周期列表。
+// 申请（ACME DNS-01 / HTTP-01）/ 上传 / 自签 / DNS 账户 / ACME 账户 + 证书全生命周期列表。
 
 defineOptions({
   name: 'CertsIndex',
@@ -87,11 +87,34 @@ const statusCls: Record<string, string> = {
 // ---- 申请证书（ACME）----
 
 const issueVisible = ref(false)
-const issueForm = ref({ domain: '', altDomains: '', remark: '', autoRenew: true, acmeAccountId: 0, dnsAccountId: 0, deploySiteIds: [] as number[] })
+const issueForm = ref({ domain: '', altDomains: '', challengeType: 'dns-01' as ChallengeType, remark: '', autoRenew: true, acmeAccountId: 0, dnsAccountId: 0, deploySiteIds: [] as number[] })
 const issueSites = ref<SiteItem[]>([])
+const isHTTP01 = computed(() => issueForm.value.challengeType === 'http-01')
+const issueDeploySites = computed(() => {
+  if (!isHTTP01.value) {
+    return issueSites.value
+  }
+  const normalize = (domain: string) => domain.trim().toLowerCase().replace(/\.$/, '')
+  const names = new Set([issueForm.value.domain, ...issueForm.value.altDomains.split(/[\n,;]/)].map(normalize))
+  return issueSites.value.filter(site => site.enabled && (!site.nodeId || site.nodeId === 'local') && names.has(normalize(site.domain)))
+})
+
+function setChallengeType(value: string | number) {
+  if ((value === 'dns-01' || value === 'http-01') && value !== issueForm.value.challengeType) {
+    issueForm.value.challengeType = value
+    issueForm.value.deploySiteIds = []
+  }
+}
+
+function certificateChallenge(c: Certificate) {
+  if (c.challengeType === 'http-01') {
+    return i18n.global.t('certs.http01')
+  }
+  return `${i18n.global.t('certs.dns01')} · ${i18n.global.t(c.dnsAccountId ? 'certs.viaDns' : 'certs.viaEnv')}`
+}
 
 function openIssue() {
-  issueForm.value = { domain: '', altDomains: '', remark: '', autoRenew: true, acmeAccountId: acmeAccounts.value[0]?.id || 0, dnsAccountId: dnsAccounts.value[0]?.id || 0, deploySiteIds: [] }
+  issueForm.value = { domain: '', altDomains: '', challengeType: 'dns-01', remark: '', autoRenew: true, acmeAccountId: acmeAccounts.value[0]?.id || 0, dnsAccountId: dnsAccounts.value[0]?.id || 0, deploySiteIds: [] }
   issueVisible.value = true
   siteApi.list().then((list: SiteItem[]) => {
     issueSites.value = list
@@ -122,11 +145,21 @@ async function doIssue() {
     toast.warning(i18n.global.t('certs.requireMainDomain'))
     return
   }
-  if (!issueForm.value.dnsAccountId) {
+  if (isHTTP01.value && (issueForm.value.domain.includes('*') || issueForm.value.altDomains.includes('*'))) {
+    toast.warning(i18n.global.t('certs.http01NoWildcard'))
+    return
+  }
+  if (!isHTTP01.value && !issueForm.value.dnsAccountId) {
     toast.warning(i18n.global.t('certs.requireDnsAccount'))
     return
   }
-  const out = await runIssueJob(() => certApi.issue({ ...issueForm.value, deploySiteIds: issueForm.value.deploySiteIds.length ? issueForm.value.deploySiteIds : undefined }), {
+  const allowedSites = new Set(issueDeploySites.value.map(site => site.id))
+  const deploySiteIds = issueForm.value.deploySiteIds.filter(id => allowedSites.has(id))
+  const out = await runIssueJob(() => certApi.issue({
+    ...issueForm.value,
+    dnsAccountId: isHTTP01.value ? undefined : issueForm.value.dnsAccountId,
+    deploySiteIds: deploySiteIds.length ? deploySiteIds : undefined,
+  }), {
     onSuccess: async () => {
       toast.success(i18n.global.t('certs.issued'))
       await load()
@@ -448,7 +481,7 @@ onMounted(() => {
           <span class="text-xs">
             {{ tr(`certs.providerLabel.${c.provider}`, c.provider) }}
             <span v-if="c.provider === 'acme'" class="text-muted-foreground">
-              {{ $t('certs.providerHint', { via: c.dnsAccountId ? $t('certs.viaDns') : $t('certs.viaEnv') }) }}
+              {{ $t('certs.providerHint', { via: certificateChallenge(c) }) }}
             </span>
           </span>
         </template>
@@ -486,9 +519,18 @@ onMounted(() => {
     <!-- 申请证书 -->
     <FaModal v-model="issueVisible" :title="$t('certs.issue')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.challengeType') }}</span>
+          <YdSelect
+            :model-value="issueForm.challengeType"
+            button-class="flex-1"
+            :options="[{ label: $t('certs.dns01'), value: 'dns-01' }, { label: $t('certs.http01'), value: 'http-01' }]"
+            @update:model-value="setChallengeType"
+          />
+        </div>
         <div class="flex items-center gap-3">
           <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.mainDomain') }}</span>
-          <FaInput v-model="issueForm.domain" :placeholder="$t('certs.mainDomainPlaceholder')" class="flex-1" />
+          <FaInput v-model="issueForm.domain" :placeholder="$t(isHTTP01 ? 'certs.http01DomainPlaceholder' : 'certs.mainDomainPlaceholder')" class="flex-1" />
         </div>
         <div class="flex items-start gap-3">
           <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.altDomainsCol') }}</span>
@@ -498,7 +540,7 @@ onMounted(() => {
           <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.acmeAccounts') }}</span>
           <YdSelect v-model="issueForm.acmeAccountId" button-class="flex-1" :options="[{ label: $t('certs.defaultAcme'), value: 0 }, ...acmeAccounts.map(a => ({ label: `${a.email}（${caLabel[a.caType]}）`, value: a.id }))]" />
         </div>
-        <div class="flex items-center gap-3">
+        <div v-if="!isHTTP01" class="flex gap-3 items-center">
           <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.dnsAccounts') }}</span>
           <YdSelect v-model="issueForm.dnsAccountId" button-class="flex-1" :options="dnsAccountOptions" />
         </div>
@@ -508,21 +550,23 @@ onMounted(() => {
         </div>
         <div class="flex flex-col gap-1">
           <span class="text-sm">{{ $t('certs.deploySites') }}<span class="ml-1 text-xs text-muted-foreground">{{ $t('certs.deploySitesHint') }}</span></span>
-          <div v-if="issueSites.length" class="max-h-36 overflow-y-auto rounded-md border border-input p-2">
-            <label v-for="st in issueSites" :key="st.id" class="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-muted/60">
+          <div v-if="issueDeploySites.length" class="p-2 border border-input rounded-md max-h-36 overflow-y-auto">
+            <label v-for="st in issueDeploySites" :key="st.id" class="text-sm px-1 py-0.5 rounded flex gap-2 cursor-pointer items-center hover:bg-muted/60">
               <input v-model="issueForm.deploySiteIds" type="checkbox" :value="st.id">
               <span class="truncate">{{ st.name }}<span class="ml-1 font-mono text-xs text-muted-foreground">{{ st.domain }}</span></span>
               <span v-if="st.certDomain" class="ml-auto shrink-0 text-xs text-muted-foreground">{{ $t('certs.deployCurrent') }}{{ st.certDomain }}</span>
             </label>
           </div>
-          <div v-else class="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">{{ $t('certs.noSitesHint') }}</div>
+          <div v-else class="text-xs text-muted-foreground p-2 rounded-md bg-muted/50">
+            {{ $t(isHTTP01 ? 'certs.http01NoDeploySites' : 'certs.noSitesHint') }}
+          </div>
         </div>
         <label class="flex cursor-pointer items-center gap-2 text-sm">
           <input v-model="issueForm.autoRenew" type="checkbox"> {{ $t('certs.autoRenew') }}
-          <span class="text-xs text-muted-foreground">{{ $t('certs.autoRenewHint') }}</span>
+          <span class="text-xs text-muted-foreground">{{ $t(isHTTP01 ? 'certs.http01AutoRenewHint' : 'certs.autoRenewHint') }}</span>
         </label>
         <div class="rounded-md bg-muted/50 p-3 text-xs text-muted-foreground">
-          {{ $t('certs.dnsApiHint') }}
+          {{ $t(isHTTP01 ? 'certs.http01Hint' : 'certs.dnsApiHint') }}
         </div>
       </div>
       <template #footer>
@@ -709,6 +753,9 @@ onMounted(() => {
             <span class="text-muted-foreground">{{ $t('certs.mainDomain') }}</span><span class="font-mono">{{ detailData.cert.domain }}</span>
             <span class="text-muted-foreground">{{ $t('certs.certName') }}</span><span class="font-mono">{{ detailData.cert.certName }}</span>
             <span class="text-muted-foreground">{{ $t('certs.issuerCol') }}</span><span>{{ detailData.cert.issuer || '—' }}</span>
+            <template v-if="detailData.cert.provider === 'acme'">
+              <span class="text-muted-foreground">{{ $t('certs.challengeType') }}</span><span>{{ certificateChallenge(detailData.cert) }}</span>
+            </template>
             <span class="text-muted-foreground">{{ $t('certs.expiryCol') }}</span><span>{{ detailData.cert.notAfter ? new Date(detailData.cert.notAfter).toLocaleString() : '—' }}</span>
             <span class="text-muted-foreground">{{ $t('certs.boundSites') }}</span><span>{{ detailData.cert.sites?.join('、') || $t('certs.notBound') }}</span>
           </div>

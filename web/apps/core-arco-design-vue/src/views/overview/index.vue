@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { fmtBytes } from '@/utils/format'
-import echarts from '@/utils/echarts'
+import type { Dashboard, SystemOverview } from '@/api/modules/system'
 import apiSystem from '@/api/modules/system'
-import type { SystemOverview, Dashboard } from '@/api/modules/system'
-import { useNotificationCenterStore } from '@/store/modules/notificationCenter'
+import YdGPUOverview from '@/components/YdGPUOverview/index.vue'
 import { i18n } from '@/locales'
-import WelcomeBanner from './components/WelcomeBanner.vue'
-import StatusRing from './components/StatusRing.vue'
+import { useNotificationCenterStore } from '@/store/modules/notificationCenter'
+import echarts from '@/utils/echarts'
+import { fmtBytes } from '@/utils/format'
 import AssetGrid from './components/AssetGrid.vue'
-import DockerUsageCard from './components/DockerUsageCard.vue'
 import DiskAnalysisCard from './components/DiskAnalysisCard.vue'
+import DockerUsageCard from './components/DockerUsageCard.vue'
+import StatusRing from './components/StatusRing.vue'
+import WelcomeBanner from './components/WelcomeBanner.vue'
 
 defineOptions({
   name: 'OverviewIndex',
@@ -242,6 +243,8 @@ const ringModalTitle = computed(() => (contentRing.value ? ringLabel.value[conte
           @click="activeRing = 'disk'"
         />
       </div>
+
+      <YdGPUOverview class="mt-4" :snapshot="overview?.gpu" />
 
       <!-- 管理对象卡行 -->
       <div class="mt-4">

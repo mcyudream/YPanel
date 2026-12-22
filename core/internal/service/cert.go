@@ -1,5 +1,5 @@
 // 证书库服务（B23，对齐 1Panel 证书页）：证书全生命周期独立于站点管理。
-// ACME 走 acme.sh + DNS 账户（aliyun/dnspod/cloudflare）；上传/自签直接落 certs 卷。
+// ACME 走 acme.sh（DNS-01 / HTTP-01）；上传/自签直接落 certs 卷。
 // 过期探测经 openssl x509，状态 ok/expiring/expired 在 List 时刷新。
 package service
 
@@ -16,12 +16,14 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/ypanel/core/internal/agentclient"
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
 )
@@ -32,6 +34,8 @@ type CertificateService struct {
 	nodes  *NodeService
 	sites  *SiteService
 	tasks  *TaskService // M65：签发/续签/注册任务化（SetTasks 装配，可 nil=仅同步路径）
+	taskMu sync.Mutex   // 原子去重证书任务入队
+	fileMu sync.Mutex   // 库内证书名校验与创建时的落盘共用一把锁
 	aesKey []byte
 	envf   func(string) string // 环境变量读取（面板 systemd 注入路径，可选）
 }
@@ -177,7 +181,7 @@ func (s *CertificateService) ensureInstalled(ctx context.Context, logf TaskLogf,
 	if code != 0 || !strings.Contains(out2, "YPACMEOK") {
 		return errs.New(errs.CodeFileOpFailed, "error.fileOpFailed",
 			"acme.sh 安装失败（需可达 get.acme.sh/github）: "+firstLine(tail(out2, 300))+
-			"；网络受限环境可在服务器执行：git clone https://gitee.com/neilpang/acme.sh.git && cd acme.sh && HOME=/root ./acme.sh --install --home /root/.acme.sh -m 邮箱")
+				"；网络受限环境可在服务器执行：git clone https://gitee.com/neilpang/acme.sh.git && cd acme.sh && HOME=/root ./acme.sh --install --home /root/.acme.sh -m 邮箱")
 	}
 	if logf != nil {
 		logf("info", "acme.sh 安装完成")
@@ -233,7 +237,14 @@ func (s *CertificateService) List(ctx context.Context) ([]CertItem, error) {
 		out = append(out, CertItem{Certificate: *r, Sites: bind[r.ID]})
 	}
 	if len(changed) > 0 {
-		if err := s.db.Save(changed).Error; err != nil {
+		if err := s.db.Transaction(func(tx *gorm.DB) error {
+			for _, c := range changed {
+				if err := tx.Model(&c).Where("updated_at = ?", c.UpdatedAt).Updates(map[string]any{"not_after": c.NotAfter, "issuer": c.Issuer, "status": c.Status}).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -345,6 +356,28 @@ func (s *CertificateService) Update(ctx context.Context, id uint, in CertUpdateI
 	if err != nil {
 		return err
 	}
+	if c.ChallengeType == challengeHTTP01 {
+		if err := checkHTTP01Caller(ctx, false); err != nil {
+			return err
+		}
+		updates := map[string]any{}
+		if in.Remark != nil {
+			updates["remark"] = strings.TrimSpace(*in.Remark)
+		}
+		if in.AutoRenew != nil {
+			if *in.AutoRenew {
+				domains, err := http01Domains(c.Domain, strings.Join(loadAltDomains(c.AltDomains), ","))
+				if err != nil {
+					return err
+				}
+				if _, err := s.http01Sites(ctx, domains, nil); err != nil {
+					return err
+				}
+			}
+			updates["auto_renew"] = *in.AutoRenew
+		}
+		return s.db.WithContext(ctx).Model(c).Updates(updates).Error
+	}
 	if in.Remark != nil {
 		c.Remark = strings.TrimSpace(*in.Remark)
 	}
@@ -372,12 +405,40 @@ func (s *CertificateService) Delete(ctx context.Context, id uint) error {
 	if err != nil {
 		return err
 	}
+	if c.ChallengeType == challengeHTTP01 {
+		if err := checkHTTP01Caller(ctx, false); err != nil {
+			return err
+		}
+		s.taskMu.Lock()
+		defer s.taskMu.Unlock()
+		if _, err := s.byID(id); err != nil {
+			return err
+		}
+		if s.tasks != nil && (s.tasks.HasRunning([]string{TaskCertRenew}, fmt.Sprint(id)) || s.tasks.HasRunning([]string{TaskCertIssue}, c.CertName)) {
+			return errs.Wrap(errs.ErrBadRequest, "证书签发、部署或续签任务仍在运行，请稍后重试")
+		}
+	}
 	var n int64
-	_ = s.db.Model(&model.Site{}).Where("cert_id = ?", id).Count(&n).Error
+	if err := s.db.WithContext(ctx).Model(&model.Site{}).Where("cert_id = ?", id).Count(&n).Error; err != nil {
+		return err
+	}
 	if n > 0 {
 		return errs.Wrap(errs.ErrBadRequest, fmt.Sprintf("证书仍被 %d 个站点绑定，请先在站点 HTTPS 设置中解绑", n))
 	}
-	if c.Provider == "acme" {
+	if c.ChallengeType == challengeHTTP01 {
+		if _, err := http01Domains(c.Domain, ""); err != nil {
+			return err
+		}
+		// Only the dedicated cert home is touched. Never remove legacy DNS state.
+		certPath := path.Join(http01CertHome, c.Domain)
+		out, err := s.run(ctx, "rm -rf -- "+shQuote(certPath)+" "+shQuote(certPath+"_ecc")+" "+shQuote(path.Join(http01CertHome, ".deploy", c.Domain)), 30)
+		if err != nil {
+			return err
+		}
+		if out.TimedOut || out.ExitCode != 0 {
+			return errs.Wrapc(errs.CodeFileOpFailed, "清理 HTTP-01 客户端状态失败")
+		}
+	} else if c.Provider == "acme" {
 		_, _ = s.run(ctx, fmt.Sprintf(acmeEnv+"%s --remove -d %s --ecc", acmeBin, c.Domain), 60)
 		// --remove 不删物理文件（key/conf 残留会让同域名重签撞 "Domain key exists"），补清残留目录
 		_, _ = s.run(ctx, fmt.Sprintf("rm -rf %s %s", shQuote("/root/.acme.sh/"+c.Domain+"_ecc"), shQuote("/root/.acme.sh/"+c.Domain)), 30)
@@ -439,15 +500,43 @@ func (s *CertificateService) RenewTask(ctx context.Context, id uint) (map[string
 	if c.Provider != "acme" {
 		return nil, errs.Wrap(errs.ErrBadRequest, "仅 ACME 证书支持续签（上传/自签证书请重新上传或签发）")
 	}
+	return s.startCertRenewTask(ctx, c, true)
+}
+
+func (s *CertificateService) startCertRenewTask(ctx context.Context, c *model.Certificate, force bool) (map[string]any, error) {
 	if s.tasks == nil {
 		return nil, errs.Wrap(errs.ErrBadRequest, "任务服务不可用")
 	}
-	if s.tasks.HasRunning([]string{TaskCertRenew}, fmt.Sprintf("%d", id)) {
+	if c.ChallengeType == challengeHTTP01 && force {
+		domains, err := http01Domains(c.Domain, strings.Join(loadAltDomains(c.AltDomains), ","))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.http01Sites(ctx, domains, nil); err != nil {
+			return nil, err
+		}
+	}
+	caller, scoped := rbac.CallerFrom(ctx)
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
+	id := c.ID
+	ref := fmt.Sprint(id)
+	if s.tasks.HasRunning([]string{TaskCertRenew}, ref) {
 		return nil, errs.Wrap(errs.ErrBadRequest, "该证书已有续签任务运行中，请稍后再试")
 	}
-	task, err := s.tasks.StartTask(TaskCertRenew, "续签证书 "+c.CertName, fmt.Sprintf("%d", id), 15*time.Minute,
+	task, err := s.tasks.StartTask(TaskCertRenew, "续签证书 "+c.CertName, ref, 15*time.Minute,
 		func(ctx context.Context, logf TaskLogf) error {
-			return s.renewCore(ctx, logf, id)
+			if c.ChallengeType != challengeHTTP01 {
+				return s.renewCore(ctx, logf, id)
+			}
+			if scoped {
+				ctx = rbac.WithCaller(ctx, caller)
+			}
+			current, err := s.byID(id)
+			if err != nil || (!force && !current.AutoRenew) {
+				return err
+			}
+			return s.renewHTTP01(ctx, logf, current, force)
 		})
 	if err != nil {
 		return nil, err

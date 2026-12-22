@@ -159,7 +159,7 @@ func (s *AIService) aiToolsSites(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "renew_cert", Module: aiModSites, Risk: aiRiskWrite,
-			Desc: "手动续签指定证书（异步任务：acme.sh --renew --force，返回任务 ID，用 get_task 跟踪进度与结果）。input JSON：{\"id\":证书ID}",
+			Desc: "按原验证方式手动续签指定证书（异步任务，返回任务 ID，用 get_task 跟踪进度与结果）。input JSON：{\"id\":证书ID}",
 			Parameters: schObj(map[string]any{"id": schInt("证书 ID")}, "id"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -177,11 +177,12 @@ func (s *AIService) aiToolsSites(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "issue_cert", Module: aiModSites, Risk: aiRiskWrite,
-			Desc: "签发 HTTPS 证书（异步任务：ACME DNS 挑战，自动附带泛域名；dnsAccountId 缺省自动使用面板第一个 DNS 账户，无账户才回落面板环境变量；耗时 1-10 分钟，返回任务 ID，用 get_task 跟踪）。可选 deploySiteIds：签发成功后自动绑定 HTTPS 到这些站点（用 list_sites 查站点 ID）。input JSON：{\"domain\":\"yudream.cn\",\"altDomains\":\"可选，逗号分隔\",\"autoRenew\":true,\"dnsAccountId\":可选,\"deploySiteIds\":[1,2]}",
+			Desc: "签发 HTTPS 证书（异步，返回任务 ID，用 get_task 跟踪）。默认 DNS-01，自动附带泛域名，缺省 DNS 账户时用首个账户或面板环境变量。HTTP-01 不使用 DNS 账户、不支持通配符；所有域名须绑定本机已启用站点且公网 80 可达。可选 deploySiteIds 用于签发后的 HTTPS 绑定。",
 			Parameters: schObj(map[string]any{
-				"domain": schStr("主域名（自动含 *.domain 泛域名）"), "altDomains": schStr("附加域名，逗号分隔"),
+				"domain": schStr("主域名；仅 DNS-01 自动附带 *.domain"), "altDomains": schStr("附加域名，逗号分隔"),
+				"challengeType": schStr("验证方式：dns-01（默认）或 http-01"),
 				"autoRenew": schBool("自动续签，缺省视为 true"), "remark": schStr("备注"),
-				"dnsAccountId": schInt("可选 DNS 账户 ID（list_dns_accounts 可查；缺省自动用第一个账户）"),
+				"dnsAccountId": schInt("仅 DNS-01：可选 DNS 账户 ID（list_dns_accounts 可查）"),
 				"deploySiteIds": schArr("可选：签发成功后部署（启用 HTTPS）到这些站点", schInt("站点 ID")),
 			}, "domain"),
 			Fn: func(_ context.Context, input string) (string, error) {

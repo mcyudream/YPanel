@@ -42,7 +42,7 @@ YPanel 是 [YuDream](https://github.com/mcyudream) 团队自研的开源服务�
 
 ### 🌍 网站与运行环境
 - 静态站 / 反向代理 / 负载均衡，Nginx 配置校验与重载
-- ACME 证书自动申请与续期、批量部署、到期告警
+- ACME 证书自动申请与续期：支持 DNS-01，本机托管站点也可选 HTTP-01；支持批量部署、到期告警
 - PHP / Node 等容器化运行环境，扩展在线装卸
 
 ### 🗄️ 数据库
@@ -54,6 +54,7 @@ YPanel 是 [YuDream](https://github.com/mcyudream) 团队自研的开源服务�
 - core + agent 架构，配对码接入，agent 面板内一键升级
 - 容器 / 网站 / 数据库 / 文件 / 终端，节点能力全量纳管
 - **日志中心聚合多节点日志**（VictoriaLogs），统一查询与告警
+- **GPU 实时监控**：经典首页、桌面概览和节点详情显示逐卡驱动、利用率、显存、温度及功耗（以驱动实际提供为准）
 
 ### 🛡️ 安全
 - RBAC 三层权限：权限点 × 节点范围 × 数据属主
@@ -96,6 +97,14 @@ curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | ba
 curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | bash -s -- \
   --mode node --core http://面板地址:8880 --code 配对码 --node-name node-1
 ```
+
+远端节点的 GPU 卡片需要升级对应的 Linux agent。本机与远端均可读取 `nouveau`、`amdgpu` 等驱动公开的指标；NVIDIA 专有驱动可使用已安装的 `nvidia-smi`。`—` 表示该指标不可读，不代表用量为 0；面板不会安装或切换驱动。
+
+### 为本机站点申请 HTTP-01 证书
+
+在「网站 → 证书 → 申请证书」中选择 **HTTP-01（站点验证）**。主域名和每个附加域名都要绑定到本机已启用的托管站点；公网访问 `http://域名/.well-known/acme-challenge/…` 时，请确保 TCP 80 和 A / AAAA / CDN 路由均能把请求送到该 Nginx 验证路径。不需要 DNS API 凭据；通配符仍使用 DNS-01。
+
+签发及续签结果在任务中心查看。可选择签发后绑定到匹配站点；开启「自动续签」后，面板沿用同一验证路径。存量 DNS-01 证书的续签方式不变。如果站点使用自定义 Nginx 配置，面板不会覆盖它；请让 TCP 80 的站点块从验证目录（容器 `/var/www/.ypanel-acme`，宿主 `/opt/ypanel/nginx/www/.ypanel-acme`）提供挑战文件，避免认证或整站规则拦截该路径。
 
 ### 升级
 

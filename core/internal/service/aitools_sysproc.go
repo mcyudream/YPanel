@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ypanel/core/internal/agentclient"
+	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/shared/dto"
+	"github.com/ypanel/shared/errs"
 )
 
 // aiToolsSystem 系统概览工具集（常驻）。
@@ -15,26 +18,39 @@ func (s *AIService) aiToolsSystem(ctx context.Context) []aiToolDef {
 	return []aiToolDef{
 		{
 			Name: "get_overview", Module: aiModSystem, Risk: aiRiskRead,
-			Desc: "获取服务器实时概览：CPU/内存/磁盘/负载/网络速率。input JSON：{\"node\":\"节点 ID 可选，默认 local\"}。",
+			Desc: "获取服务器实时概览：CPU/内存/磁盘/负载/网络速率，以及支持的 GPU 型号、驱动和实时指标（未知字段不返回）。input JSON：{\"node\":\"节点 ID 可选，默认 local\"}。",
 			Parameters: schObj(map[string]any{
 				"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
 			}),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
-					Node string `json:"node"`
+					Node   string `json:"node"`
+					NodeID string `json:"nodeId"`
 				}](input)
 				if err != nil {
 					return "", err
 				}
-				ctx = withAINode(ctx, p.Node)
-				ov, err := agentGetJSON[dto.SystemOverview](s, ctx, "/agent/v1/sysinfo/overview")
+				target := p.Node
+				if target == "" {
+					target = p.NodeID
+				}
+				node, err := s.nodes.ByID(strings.TrimSpace(target))
+				if err != nil {
+					return "", err
+				}
+				if caller, ok := rbac.CallerFrom(ctx); ok && !caller.AllNodes {
+					if _, allowed := caller.NodeSet[node.ID]; !allowed {
+						return "", errs.New(errs.CodeForbidden, "error.nodeForbidden", "无该节点的操作权限")
+					}
+				}
+				ov, err := agentclient.GetJSON[dto.SystemOverview](agentclient.New(node.BaseURL, node.Token), ctx, "/agent/v1/sysinfo/overview")
 				if err != nil {
 					return "", err
 				}
 				return toolOut(map[string]any{
 					"cpuPercent": ov.CPU.UsagePercent, "cores": ov.CPU.LogicalCount,
 					"memPercent": ov.Memory.UsagePercent, "memUsedGB": float64(ov.Memory.Used) / 1e9,
-					"load1": ov.Load.Load1, "disks": ov.Disks,
+					"load1": ov.Load.Load1, "disks": ov.Disks, "gpu": ov.GPU,
 					"rxSpeedBps": ov.Network.RxSpeedBps, "txSpeedBps": ov.Network.TxSpeedBps,
 				})
 			},

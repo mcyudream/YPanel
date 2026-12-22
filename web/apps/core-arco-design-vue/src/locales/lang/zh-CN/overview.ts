@@ -1,5 +1,14 @@
 // overview 域词条（B26-full）：主机概览页（src/views/overview/index.vue）
 export default {
+  gpu: {
+    title: 'GPU 监控',
+    sampledAt: '采样时间 {time}',
+    driverUnknown: '未知驱动',
+    utilization: '利用率',
+    memory: '显存（已用 / 总量）',
+    temperature: '温度',
+    power: '功耗',
+  },
   title: '主机概览',
   desktop: '桌面工作台',
   desktopTip: '切换到桌面工作台',

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import type { NodeItem } from '@/api/modules/node'
+import type { MetricRecord, SystemOverview } from '@/api/modules/system'
+import apiNode from '@/api/modules/node'
+import apiSystem from '@/api/modules/system'
+import YdGPUOverview from '@/components/YdGPUOverview/index.vue'
+import { i18n } from '@/locales'
 import echarts from '@/utils/echarts'
 import { fmtBytes } from '@/utils/format'
-import type { NodeItem } from '@/api/modules/node'
-import apiNode from '@/api/modules/node'
-import apiSystem, { type MetricRecord, type SystemOverview } from '@/api/modules/system'
-import { i18n } from '@/locales'
 import { closestWindowId, useYwEmbed } from '@/views/desktop/embed'
 
 defineOptions({
@@ -35,19 +37,38 @@ async function loadNode() {
   catch {}
 }
 
+let overviewRequest = 0
+
 async function loadOverview() {
+  if (overviewLoading.value) {
+    return
+  }
+  const request = ++overviewRequest
   overviewLoading.value = true
   try {
-    overview.value = await apiSystem.overview(nodeId.value === 'local' ? undefined : nodeId.value)
+    const result = await apiSystem.overview(nodeId.value)
+    if (request === overviewRequest) {
+      overview.value = result
+    }
   }
   catch {
-    // 离线节点：清空实时数据，在线状态以节点列表为准
-    overview.value = null
+    if (request === overviewRequest) {
+      // 离线节点：清空实时数据，在线状态以节点列表为准
+      overview.value = null
+    }
   }
   finally {
-    overviewLoading.value = false
+    if (request === overviewRequest) {
+      overviewLoading.value = false
+    }
   }
 }
+
+watch(nodeId, () => {
+  overview.value = null
+  overviewLoading.value = false
+  void loadOverview()
+})
 
 // ---- 历史趋势 ----
 const ranges = [
@@ -236,6 +257,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  overviewRequest++
   if (overviewTimer) clearInterval(overviewTimer)
   if (historyTimer) clearInterval(historyTimer)
   window.removeEventListener('resize', handleResize)
@@ -344,6 +366,8 @@ onBeforeUnmount(() => {
       <div v-else class="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950/30">
         {{ !node || node.online ? $t('nodes.realtimeLoading') : $t('nodes.nodeOfflineNoData') }}
       </div>
+
+      <YdGPUOverview class="mb-4" :snapshot="overview?.gpu" />
 
       <!-- 历史趋势 -->
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">

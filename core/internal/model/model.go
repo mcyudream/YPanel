@@ -264,7 +264,9 @@ type Certificate struct {
 	Status        string     `gorm:"size:16;not null;default:ok" json:"status"` // ok / expiring / expired / error
 	AcmeAccountID uint       `json:"acmeAccountId"`
 	DnsAccountID  uint       `json:"dnsAccountId"`
-	IssueLog      string     `gorm:"type:text" json:"issueLog"` // 最近一次申请日志
+	ChallengeType string     `gorm:"size:8" json:"challengeType,omitempty"` // 空值=历史 DNS-01
+	ACMEKeyType   string     `gorm:"size:16" json:"-"`                      // HTTP-01 acme.sh 密钥目录选择
+	IssueLog      string     `gorm:"type:text" json:"issueLog"`             // 最近一次申请日志
 	CreatedAt     time.Time  `json:"createdAt"`
 	UpdatedAt     time.Time  `json:"updatedAt"`
 }

@@ -4,19 +4,20 @@ import "time"
 
 // SystemOverview 主机概览（agent /sysinfo/overview）。
 type SystemOverview struct {
-	Hostname      string      `json:"hostname"`
-	OS            string      `json:"os"`            // linux
-	Platform      string      `json:"platform"`      // ubuntu 22.04
-	KernelVersion string      `json:"kernelVersion"`
-	Arch          string      `json:"arch"`
-	Uptime        uint64      `json:"uptime"` // 秒
-	CPU           CPUSummary  `json:"cpu"`
-	Memory        MemSummary  `json:"memory"`
-	Swap          MemSummary  `json:"swap"`
-	Disks         []DiskUsage `json:"disks"`
-	Network       NetSummary  `json:"network"`
-	Load          LoadAvg     `json:"load"`
-	CollectedAt   time.Time   `json:"collectedAt"`
+	Hostname      string       `json:"hostname"`
+	OS            string       `json:"os"`            // linux
+	Platform      string       `json:"platform"`      // ubuntu 22.04
+	KernelVersion string       `json:"kernelVersion"`
+	Arch          string       `json:"arch"`
+	Uptime        uint64       `json:"uptime"` // 秒
+	CPU           CPUSummary   `json:"cpu"`
+	Memory        MemSummary   `json:"memory"`
+	Swap          MemSummary   `json:"swap"`
+	Disks         []DiskUsage  `json:"disks"`
+	Network       NetSummary   `json:"network"`
+	Load          LoadAvg      `json:"load"`
+	GPU           *GPUSnapshot `json:"gpu,omitempty"`
+	CollectedAt   time.Time    `json:"collectedAt"`
 }
 
 // CPUSummary CPU 汇总。

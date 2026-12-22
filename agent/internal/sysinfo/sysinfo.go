@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	gopscpu "github.com/shirou/gopsutil/v4/cpu"
@@ -19,6 +20,7 @@ import (
 // Collector 采集器。零值不可用，须经 New 创建并 Start。
 type Collector struct {
 	cancel context.CancelFunc
+	gpus   atomic.Pointer[dto.GPUSnapshot]
 
 	mu       sync.Mutex
 	lastNet  gopsnet.IOCountersStat
@@ -46,6 +48,7 @@ func (c *Collector) Start(ctx context.Context) {
 	ctx, c.cancel = context.WithCancel(ctx)
 	// 立即采一次，避免首个查询窗口无数据
 	c.sampleOnce()
+	go c.sampleGPUs(ctx)
 	go func() {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
@@ -111,6 +114,7 @@ func (c *Collector) Overview() (*dto.SystemOverview, error) {
 		},
 		Memory: memOf(vm.Total, vm.Used, vm.Available, vm.UsedPercent),
 		Disks:  diskUsage(),
+		GPU:    c.gpus.Load(),
 		Network: dto.NetSummary{
 			RxTotal:    net.rxTotal,
 			TxTotal:    net.txTotal,

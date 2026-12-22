@@ -20,6 +20,7 @@ export interface SiteItem {
   certId: number
   certNotAfter: string | null
   groupId: number
+  nodeId?: string
   groupName: string
   remark: string
   runDir: string

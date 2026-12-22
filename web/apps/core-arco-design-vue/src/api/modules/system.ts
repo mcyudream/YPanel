@@ -1,5 +1,21 @@
 import api from '../index'
 
+export interface GPUDevice {
+  pciAddress: string
+  name: string
+  driver?: string
+  utilization?: number
+  memoryTotal?: number
+  memoryUsed?: number
+  temperature?: number
+  power?: number
+}
+
+export interface GPUSnapshot {
+  collectedAt: string
+  devices: GPUDevice[]
+}
+
 export interface SystemOverview {
   hostname: string
   os: string
@@ -14,6 +30,7 @@ export interface SystemOverview {
   network: { rxTotal: number, txTotal: number, rxSpeedBps: number, txSpeedBps: number }
   load: { load1: number, load5: number, load15: number }
   collectedAt: string
+  gpu?: GPUSnapshot
   recentNotifications?: import('./ops').NotificationItem[]
 }
 

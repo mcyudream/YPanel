@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +14,7 @@ import (
 
 	"github.com/ypanel/core/internal/agentclient"
 	"github.com/ypanel/core/internal/middleware"
+	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/core/internal/service"
 	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
@@ -32,10 +33,32 @@ func (s *SystemAPI) client(c *gin.Context) *agentclient.Client {
 
 // Overview GET /api/v1/system/overview（含 recentNotifications 最近 5 条）
 func (s *SystemAPI) Overview(c *gin.Context) {
-	out, err := agentclient.GetJSON[dto.SystemOverview](s.client(c), c.Request.Context(), "/agent/v1/sysinfo/overview")
+	ctx := c.Request.Context()
+	nodeID := c.Query("node")
+	if nodeID == "" {
+		nodeID = c.Query("nodeId")
+	}
+	node, err := s.Nodes.ByID(nodeID)
 	if err != nil {
 		respErr(c, err)
 		return
+	}
+	showGPU := true
+	if caller, ok := rbac.CallerFrom(ctx); ok && !caller.AllNodes {
+		_, showGPU = caller.NodeSet[node.ID]
+		if nodeID != "" && !showGPU {
+			respErr(c, errs.New(errs.CodeForbidden, "error.nodeForbidden", "无该节点的操作权限"))
+			return
+		}
+	}
+	out, err := agentclient.GetJSON[dto.SystemOverview](agentclient.New(node.BaseURL, node.Token), ctx, "/agent/v1/sysinfo/overview")
+	if err != nil {
+		respErr(c, err)
+		return
+	}
+	// 首页历史上允许读本机公共概览；新增逐卡硬件明细只对有该节点范围的调用者返回。
+	if !showGPU {
+		out.GPU = nil
 	}
 	// 展开为 map 以便附加 recentNotifications 且不破坏原字段
 	var resp map[string]any
@@ -456,8 +479,8 @@ var (
 )
 
 type containerOpErrEntry struct {
-	Action  string `json:"action"`
-	Message string `json:"message"`
+	Action  string    `json:"action"`
+	Message string    `json:"message"`
 	At      time.Time `json:"at"`
 }
 

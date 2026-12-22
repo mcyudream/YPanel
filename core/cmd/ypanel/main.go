@@ -105,6 +105,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 	cronSvc.SiteBk.SetStorage(storageSvc)
 	cronSvc.BackupSrv = backupSvc
 	cronSvc.Certs = certSvc
+	certSvc.StartHTTP01Renewal(ctx)
 	dbSvc.SetStorage(storageSvc)
 	scriptSvc := service.NewScriptService(gdb, nodes)
 	if err := cronSvc.Start(); err != nil {

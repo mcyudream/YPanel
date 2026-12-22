@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // 主机概览（webos 原生形态）：「关于本机」式卡片布局，YwCard + --yw-* token，
 // 与桌面视觉同语言；经典面板的概览页（echarts 重图表）保留给经典模式。
-import { YwCard } from '@yudream/yudream-webos-arco'
-import apiSystem from '@/api/modules/system'
 import type { SystemOverview } from '@/api/modules/system'
+import { YwCard } from '@yudream/yudream-webos-arco'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import apiSystem from '@/api/modules/system'
+import YdGPUOverview from '@/components/YdGPUOverview/index.vue'
 import { i18n } from '@/locales'
-import { onBeforeUnmount, onMounted, ref, computed } from 'vue'
 
 const info = ref<SystemOverview | null>(null)
 const errorMsg = ref('')
@@ -186,6 +187,8 @@ const loadRows = computed(() => info.value
           </div>
         </YwCard>
       </div>
+
+      <YdGPUOverview :snapshot="info.gpu" />
 
       <!-- 磁盘 -->
       <YwCard :title="$t('desktop.overview.disk')">

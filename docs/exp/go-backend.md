@@ -49,6 +49,7 @@
 - **规避/解决**：upsert 手写三分支（查 → 不存在 Create / 存在且值变 `Model.Where.Update("列名", v)`）；或 Assign 传 map。凡是"改了没生效、重启又变回去"类问题，先怀疑零值更新被吞。
 - **变体（Create 侧，2026-10-09 M54 真机验收揪出）**：`tx.Create(&struct)` 对**零值 bool + `default:x` 标签**的字段同样跳过插入、落成 DB 默认值——`Role{ScopeAllNodes:false}`（default:true）建出来恒为 true，前端"限定节点"形同虚设。规避：建后立刻 `tx.Model(&row).Update("列", 零值)` 显式回写（或 Create 用 map）。判别特征：API 提交 false/0 却入库 true/默认值，Update（map）路径正常、仅 Create 路径异常。
 - **来源**：2026-10-06，M19 安全基线（IP 白名单/安全入口持久化）；2026-10-09 M54-RBAC CreateRole 变体。
+- **再次验证（2026-12-22 HTTP-01）**：签发时 `autoRenew=false` 同样会被 `default:true` 吞掉，即使更新开关的接口正常。证书建库事务内显式更新 `auto_renew=false`，测试须回读数据库并确认调度器不入队。
 
 ### time.Duration 转 int64 是纳秒：TOTP 步长除法恒为 0
 
@@ -430,3 +431,10 @@
 - **根因**：AutoMigrate 对已存在的表**只 ADD 缺失列、不改名不搬数据**——老列 http_s_json 原地滞留（数据也在老列里），新代码 SQL 引用 https_json 即炸。
 - **规避/解决**：①Open 迁移序列里、AutoMigrate 之前做条件 rename（HasTable sites && !HasColumn https_json && HasColumn http_s_json → ALTER TABLE RENAME COLUMN，SQLite 3.25+ 支持，数据随列走）；②给连续大写字段（尤其 HTTPS/HTTP/URL/ID 前缀类）显式 `gorm:"column:..."` 锁定列名，杜绝依赖 NamingStrategy 版本行为；③排查手法：nodes/exec + python3 sqlite3 PRAGMA table_info 直接对比生产列集合与模型期望。
 - **来源**：2026-10-13，生产 HTTPS 保存报错（v0.9.30 修复，生产已手动 RENAME 恢复 + 启动补丁兜底其他老库）。
+
+### 外部采集命令的输出限幅可能被嵌入的 `bytes.Buffer.ReadFrom` 绕过
+
+- **现象**：GPU 命令输出缓冲区覆盖了 `Write` 做 64 KiB 限幅，测试执行超过上限的输出仍然成功。
+- **根因**：嵌入 `bytes.Buffer` 还会提升 `ReadFrom`。`exec` 的 I/O 拷贝可选择 `io.ReaderFrom` 快路径，绕开自定义 `Write`。
+- **规避/解决**：将 `bytes.Buffer` 改为具名字段，仅暴露有限幅的 `Write`；用真实本地子进程验证超长输出和超时。外部 GPU 工具用独立采样协程，失败仍保留 sysfs 设备和可读指标；指标字段用可选值区分真实零值和缺失。
+- **来源**：2026-12-22，`agent/internal/sysinfo/{gpu,gpu_test}.go`，子进程超时和超长输出回归。

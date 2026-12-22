@@ -15,8 +15,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/ypanel/core/internal/agentclient"
-	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
 )
@@ -72,17 +72,18 @@ type SiteService struct {
 	db    *gorm.DB
 	nodes *NodeService
 	// 端口对账依赖（SetPortDeps 装配期注入）；reconcileMu 串行化对账，避免并发重写 compose
-	fw          *FirewallService
-	nat         *NatForwardService
-	reconcileMu *sync.Mutex // 指针：结构体副本共享同一对账锁（对账需全局串行），且消除 copies-lock
-	nodeClient *agentclient.Client // WithNode 绑定（M57）
-	modeOverride string // WithNode 副本强制 nginx 形态（节点=host）
+	fw           *FirewallService
+	nat          *NatForwardService
+	reconcileMu  *sync.Mutex         // 指针：结构体副本共享同一对账锁（对账需全局串行），且消除 copies-lock
+	confMu       *sync.Mutex         // 配置读回、写入、校验/回滚在本实例内串行
+	nodeClient   *agentclient.Client // WithNode 绑定（M57）
+	modeOverride string              // WithNode 副本强制 nginx 形态（节点=host）
 }
 
 // NewSiteService 创建站点服务。
 func NewSiteService(db *gorm.DB, nodes *NodeService) *SiteService {
 	return &SiteService{
-		reconcileMu: &sync.Mutex{},db: db, nodes: nodes}
+		reconcileMu: &sync.Mutex{}, confMu: &sync.Mutex{}, db: db, nodes: nodes}
 }
 
 // forSite 返回绑定站点节点的服务副本（本机站点/已绑定副本原样返回）。
@@ -556,6 +557,11 @@ func siteRoot(site *model.Site) string {
 
 // confTemplate 生成站点配置。
 func confTemplate(site *model.Site, ssl bool, waf SiteWaf) string {
+	return renderSiteConf(site, ssl, true)
+}
+
+// renderSiteConf 的旧版模式只用于核对存量配置，避免升级验证路由时覆盖自定义指令。
+func renderSiteConf(site *model.Site, ssl, http01 bool) string {
 	meta := parseSiteMeta(site)
 	wafCfg := parseWaf(site)
 	httpsCfg := parseHTTPS(site)
@@ -621,16 +627,19 @@ func confTemplate(site *model.Site, ssl bool, waf SiteWaf) string {
 		switch httpsCfg.HTTPMode {
 		case "both":
 			listenSSL := ""
-			if ssl {
+			if ssl && !(http01 && site.Port == 80) {
 				listenSSL = " ssl"
 			}
 			b.WriteString(fmt.Sprintf("# ypanel-site:%d\nserver {\n    listen %d%s%s;\n    server_name %s;\n", site.ID, site.Port, listenSSL, defFlag, serverNames))
+			if http01 && site.Port == 80 {
+				b.WriteString(http01Location)
+			}
 			b.WriteString(wafServer)
 			b.WriteString("}\n\n")
 		case "deny":
-			fmt.Fprintf(&b, "# ypanel-site:%d\nserver {\n    listen 80;\n    server_name %s;\n    return 444;\n}\n\n", site.ID, serverNames)
+			writeSiteHTTPReturn(&b, site.ID, 80, serverNames, "444", http01)
 		default: // redirect
-			fmt.Fprintf(&b, "# ypanel-site:%d\nserver {\n    listen 80;\n    server_name %s;\n    return 301 https://$host$request_uri;\n}\n\n", site.ID, serverNames)
+			writeSiteHTTPReturn(&b, site.ID, 80, serverNames, "301 https://$host$request_uri", http01)
 		}
 		listenSSLFlag := " ssl"
 		if httpsCfg.HTTP2 {
@@ -673,14 +682,17 @@ func confTemplate(site *model.Site, ssl bool, waf SiteWaf) string {
 			if code == 0 {
 				code = 301
 			}
-			fmt.Fprintf(&b, "# ypanel-site:%d\nserver {\n    listen %d;\n    server_name %s;\n    return %d %s;\n}\n", site.ID, site.Port, serverNames, code, rd.Target)
-			return b.String()
+			writeSiteHTTPReturn(&b, site.ID, site.Port, serverNames, fmt.Sprintf("%d %s", code, rd.Target), http01 && site.Port == 80)
+			return strings.TrimSuffix(b.String(), "\n")
 		}
 		listenSSL := ""
 		if ssl {
 			listenSSL = " ssl"
 		}
 		b.WriteString(fmt.Sprintf("# ypanel-site:%d\nserver {\n    listen %d%s%s;\n    server_name %s;\n", site.ID, site.Port, listenSSL, defFlag, serverNames))
+		if http01 && site.Port == 80 && !ssl && !customHTTP01Route(meta, rewriteContent) {
+			b.WriteString(http01Location)
+		}
 	}
 
 	b.WriteString(wafServer)
@@ -850,6 +862,26 @@ func confTemplate(site *model.Site, ssl bool, waf SiteWaf) string {
 	return b.String()
 }
 
+// Existing custom challenge routes are managed by their owners. Avoid injecting
+// a second location into the same server block when normal site settings change.
+func customHTTP01Route(meta siteMeta, rewrite string) bool {
+	const marker = "acme-challenge"
+	if strings.Contains(rewrite, marker) {
+		return true
+	}
+	for _, rule := range meta.ProxyRules {
+		if strings.Contains(rule.Prefix, marker) {
+			return true
+		}
+	}
+	for _, location := range meta.CustomLocations {
+		if strings.Contains(location.Content, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // hostPathMap host 模式下 conf 内容器路径 → 本机实际路径（挂载点对齐）。
 var hostPathMap = strings.NewReplacer(
 	"/etc/nginx/certs/", "/opt/ypanel/nginx/certs/",
@@ -858,8 +890,22 @@ var hostPathMap = strings.NewReplacer(
 	"/var/cache/nginx/", "/opt/ypanel/nginx/cache/",
 )
 
+func (s *SiteService) siteConfigPath(site *model.Site) string {
+	confDir := nginxConfDir
+	if s.nginxMode() == "host" {
+		confDir = "/etc/nginx/conf.d"
+	}
+	return path.Join(confDir, site.Name+".conf")
+}
+
 // writeConf 写配置 + 校验 + 重载（失败回滚）。
 func (s *SiteService) writeConf(ctx context.Context, site *model.Site, content string) error {
+	return s.writeConfIfUnchanged(ctx, site, content, nil)
+}
+
+func (s *SiteService) writeConfIfUnchanged(ctx context.Context, site *model.Site, content string, expected *string) error {
+	s.confMu.Lock()
+	defer s.confMu.Unlock()
 	ac, err := s.client()
 	if err != nil {
 		return err
@@ -867,28 +913,34 @@ func (s *SiteService) writeConf(ctx context.Context, site *model.Site, content s
 	if s.nginxMode() == "host" {
 		content = hostPathMap.Replace(content)
 	}
-	confDir := nginxConfDir
-	if s.nginxMode() == "host" {
-		// M57 节点宿主 nginx：conf 目录为系统标准路径（与 nginx.conf include 对应）
-		confDir = "/etc/nginx/conf.d"
-	}
-	confPath := path.Join(confDir, site.Name+".conf")
+	confPath := s.siteConfigPath(site)
 	orig := ""
 	if out, err := agentclient.GetJSON[dto.FileReadResp](ac, ctx, "/agent/v1/files/read?path="+escapeURL(confPath)); err == nil {
 		orig = out.Content
+	} else if expected != nil {
+		return err
+	}
+	if expected != nil && orig != *expected {
+		return errs.Wrap(errs.ErrBadRequest, "站点配置已变更，请检查后重试")
 	}
 	if err := s.writeViaFiles(ctx, confPath, content); err != nil {
 		return err
 	}
 	if err := s.reloadNginx(ctx); err != nil {
-		// 回滚
+		// 请求或任务被取消后仍须恢复原配置，不让下一次重载读到坏配置。
+		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
+		defer cancel()
 		if orig != "" {
-			_ = s.writeViaFiles(ctx, confPath, orig)
-		} else {
-			_, _ = agentclient.DoJSON[dto.FileDeleteReq, struct{}](ac, ctx, "POST", "/agent/v1/files/delete",
-				&dto.FileDeleteReq{Paths: []string{confPath}})
+			if restoreErr := s.writeViaFiles(rollback, confPath, orig); restoreErr != nil {
+				return fmt.Errorf("%w；恢复站点配置失败: %v", err, restoreErr)
+			}
+		} else if _, restoreErr := agentclient.DoJSON[dto.FileDeleteReq, struct{}](ac, rollback, "POST", "/agent/v1/files/delete",
+			&dto.FileDeleteReq{Paths: []string{confPath}}); restoreErr != nil {
+			return fmt.Errorf("%w；清理站点配置失败: %v", err, restoreErr)
 		}
-		_ = s.reloadNginx(ctx)
+		if reloadErr := s.reloadNginx(rollback); reloadErr != nil {
+			return fmt.Errorf("%w；恢复配置后的重载失败: %v", err, reloadErr)
+		}
 		return err
 	}
 	return nil
@@ -911,16 +963,13 @@ func (s *SiteService) reloadNginx(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	testCmd, reloadCmd := "docker exec "+nginxContainer+" nginx -t", "docker exec "+nginxContainer+" nginx -s reload"
-	if s.nginxMode() == "host" {
-		testCmd, reloadCmd = "nginx -t", "systemctl reload nginx"
-	}
+	testCmd, reloadCmd := s.nginxReloadCommands()
 	out, err := agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx, "POST", "/agent/v1/exec",
 		&dto.ExecReq{Command: testCmd, TimeoutSecs: 30})
 	if err != nil {
 		return err
 	}
-	if out.ExitCode != 0 {
+	if out.TimedOut || out.ExitCode != 0 {
 		return errs.Wrapc(errs.CodeFileOpFailed, "nginx 配置校验失败: "+firstLine(out.Output))
 	}
 	out, err = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx, "POST", "/agent/v1/exec",
@@ -928,10 +977,17 @@ func (s *SiteService) reloadNginx(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if out.ExitCode != 0 {
+	if out.TimedOut || out.ExitCode != 0 {
 		return errs.Wrapc(errs.CodeFileOpFailed, "nginx 重载失败: "+firstLine(out.Output))
 	}
 	return nil
+}
+
+func (s *SiteService) nginxReloadCommands() (string, string) {
+	if s.nginxMode() == "host" {
+		return "nginx -t", "systemctl reload nginx"
+	}
+	return "docker exec " + nginxContainer + " nginx -t", "docker exec " + nginxContainer + " nginx -s reload"
 }
 
 // selfSign 自签证书（openssl）。
@@ -1337,6 +1393,7 @@ func (s *SiteService) List(ctx context.Context) ([]map[string]any, error) {
 			"runDir": r.RunDir, "certId": r.CertID, "certNotAfter": notAfter,
 			"isDefault": r.IsDefault, "expireAt": r.ExpireAt, "ownerId": r.OwnerID,
 			"enabled": r.Enabled, "onDisk": onDisk, "nginxRunning": nginxRunning,
+			"nodeId":    normalizeNodeID(r.NodeID),
 			"createdAt": r.CreatedAt,
 		})
 	}

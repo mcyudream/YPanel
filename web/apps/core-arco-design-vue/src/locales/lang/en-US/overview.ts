@@ -1,5 +1,14 @@
 // overview domain messages (B26-full): host overview page (src/views/overview/index.vue)
 export default {
+  gpu: {
+    title: 'GPU monitoring',
+    sampledAt: 'Sampled at {time}',
+    driverUnknown: 'Unknown driver',
+    utilization: 'Utilization',
+    memory: 'VRAM (used / total)',
+    temperature: 'Temperature',
+    power: 'Power',
+  },
   title: 'Host Overview',
   desktop: 'Desktop Workbench',
   desktopTip: 'Switch to Desktop Workbench',

@@ -1,25 +1,28 @@
-// 证书库：签发（ACME/DNS 挑战）、上传、自签与 DNS/Acme 账户管理。
+// 证书库：ACME 签发、上传、自签与 DNS/Acme 账户管理。
 package service
 
 import (
 	"context"
-
-	"github.com/ypanel/core/internal/agentclient"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
 	"time"
 
-	
+	"gorm.io/gorm"
+
+	"github.com/ypanel/core/internal/agentclient"
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
 )
 
 // CertIssueInput ACME 签发输入。
 type CertIssueInput struct {
-	Domain        string `json:"domain"`        // 主域名（自动附带 *.<domain> 泛域名）
-	AltDomains    string `json:"altDomains"`    // 其他域名（换行/逗号分隔，可含 *.）
+	Domain        string `json:"domain"`        // DNS-01 自动附带 *.<domain>；HTTP-01 仅具体域名
+	AltDomains    string `json:"altDomains"`    // 其他域名（换行/逗号分隔）
+	ChallengeType string `json:"challengeType"` // dns-01（默认）/ http-01
 	Remark        string `json:"remark"`
 	AutoRenew     bool   `json:"autoRenew"`
 	AcmeAccountID uint   `json:"acmeAccountId"` // 空则用面板环境变量邮箱
@@ -29,35 +32,62 @@ type CertIssueInput struct {
 
 // issuePlan 签发预备产物：校验/凭据/命令装配完成后供 execute 阶段使用。
 type issuePlan struct {
-	in        CertIssueInput
-	main      string
-	alts      []string
-	email     string
-	credEnv   string
-	dnsAPI    string
-	ca        string
-	keylen    string
-	issueCmd  string
-	certName  string
+	in       CertIssueInput
+	main     string
+	alts     []string
+	email    string
+	credEnv  string
+	dnsAPI   string
+	ca       string
+	keylen   string
+	issueCmd string
+	certName string
 }
 
 // prepareIssue 签发预备段：入参校验、账户/DNS 凭据装配、重名检查、组 acme.sh 命令。
 // 全部为快速失败检查（同步段执行，域名/账户错误即时报给调用方，不进任务）。
 func (s *CertificateService) prepareIssue(ctx context.Context, in CertIssueInput) (*issuePlan, error) {
-	main := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(in.Domain, "*.")))
-	if !domainPattern.MatchString(main) {
-		return nil, errs.Wrap(errs.ErrBadRequest, "主域名不合法: "+in.Domain)
-	}
-	alts, err := normalizeDomains(strings.FieldsFunc(in.AltDomains, func(r rune) bool { return r == '\n' || r == ',' || r == ';' }))
+	mode, err := challengeType(in.ChallengeType)
 	if err != nil {
 		return nil, err
 	}
-	alts = append(alts, "*."+main) // 泛域名兜底
+	in.ChallengeType = mode
+	var main string
+	var alts []string
+	if mode == challengeHTTP01 {
+		domains, err := http01Domains(in.Domain, in.AltDomains)
+		if err != nil {
+			return nil, err
+		}
+		if in.DnsAccountID != 0 {
+			return nil, errs.Wrap(errs.ErrBadRequest, "HTTP-01 不使用 DNS 账户")
+		}
+		main, alts = domains[0], domains[1:]
+		if _, err := s.http01Sites(ctx, domains, in.DeploySiteIDs); err != nil {
+			return nil, err
+		}
+	} else {
+		main = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(in.Domain, "*.")))
+		if !domainPattern.MatchString(main) {
+			return nil, errs.Wrap(errs.ErrBadRequest, "主域名不合法: "+in.Domain)
+		}
+		alts, err = normalizeDomains(strings.FieldsFunc(in.AltDomains, func(r rune) bool { return r == '\n' || r == ',' || r == ';' }))
+		if err != nil {
+			return nil, err
+		}
+		alts = append(alts, "*."+main) // 保留原 DNS-01 默认泛域名行为
+	}
 
 	// Acme 账户
 	email := s.envEmail()
 	ca := "letsencrypt"
 	keylen := "ec-256"
+	if mode == challengeHTTP01 {
+		// Newer acme.sh releases require --force for ec-256. Only opt in when
+		// the selected account explicitly requests it; leave DNS-01 defaults alone.
+		keylen = "ec-384"
+		email = strings.TrimSpace(s.env("YPANEL_ACME_EMAIL"))
+	}
 	if in.AcmeAccountID != 0 {
 		var acc model.AcmeAccount
 		if err := s.db.First(&acc, in.AcmeAccountID).Error; err != nil {
@@ -66,6 +96,31 @@ func (s *CertificateService) prepareIssue(ctx context.Context, in CertIssueInput
 		email = acc.Email
 		ca = caServer(acc.CAType)
 		keylen = acc.KeyType
+	}
+
+	certName := main
+	if err := s.requireFreeCertName(certName); err != nil {
+		return nil, err
+	}
+	var dArgs strings.Builder
+	for _, d := range append([]string{main}, alts...) {
+		fmt.Fprintf(&dArgs, " -d %s", shQuote(d))
+	}
+	if mode == challengeHTTP01 {
+		length, _, err := http01ACMEKey(keylen)
+		if err != nil {
+			return nil, err
+		}
+		issue := fmt.Sprintf(acmeEnv+"%s --cert-home %s --issue --webroot %s%s --server %s --keylength %s",
+			acmeBin, http01CertHome, http01Webroot, dArgs.String(), shQuote(ca), shQuote(length))
+		if email != "" {
+			issue += " --accountemail " + shQuote(email)
+		}
+		if keylen == "ec-256" {
+			issue += " --force"
+		}
+		return &issuePlan{in: in, main: main, alts: alts, email: email, ca: ca, keylen: keylen,
+			issueCmd: issue, certName: certName}, nil
 	}
 
 	// DNS 凭据（账户优先，环境变量兜底）
@@ -97,31 +152,31 @@ func (s *CertificateService) prepareIssue(ctx context.Context, in CertIssueInput
 		dnsAPI = "dns_ali"
 	}
 
-	certName := main
-	if _, err := s.byName(certName); err == nil {
-		return nil, errs.New(errs.CodeConflict, "error.conflict", "证书已存在（同主域名），请先删除旧证书")
-	}
-
-	// 签发命令：主域名 + 其他域名 + 泛域名
-	var dArgs strings.Builder
-	fmt.Fprintf(&dArgs, " -d %s", main)
-	for _, d := range alts {
-		fmt.Fprintf(&dArgs, " -d %s", d)
-	}
 	issue := fmt.Sprintf(acmeEnv+"%s%s --issue --dns %s%s --server %s --keylength %s",
 		credEnv, acmeBin, dnsAPI, dArgs.String(), ca, keylen)
 	return &issuePlan{in: in, main: main, alts: alts, email: email, credEnv: credEnv,
 		dnsAPI: dnsAPI, ca: ca, keylen: keylen, issueCmd: issue, certName: certName}, nil
 }
 
-// issueExecute 签发执行段：acme.sh 安装检查 → DNS 挑战签发 → 入库 → 钩子/探测。
+// issueExecute 签发执行段：acme.sh 安装检查、挑战签发、部署与入库。
 // 耗时主体（安装 180s + 签发 600s），logf 非 nil 时全程流式任务日志。
 func (s *CertificateService) issueExecute(ctx context.Context, logf TaskLogf, p *issuePlan) (*model.Certificate, error) {
 	if err := s.ensureInstalled(ctx, logf, p.email); err != nil {
 		return nil, err
 	}
+	if p.in.ChallengeType == challengeHTTP01 {
+		domains := append([]string{p.main}, p.alts...)
+		// Recheck the actual sites immediately before using the task's snapshot of caller scope.
+		sites, err := s.http01Sites(ctx, domains, p.in.DeploySiteIDs)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.prepareHTTP01Route(ctx, logf, domains, sites); err != nil {
+			return nil, err
+		}
+	}
 	if logf != nil {
-		logf("info", "开始签发（DNS 验证，最长 10 分钟）：主域名 %s，共 %d 个域名", p.main, len(p.alts))
+		logf("info", "开始签发（%s，最长 10 分钟）：主域名 %s，共 %d 个域名", p.in.ChallengeType, p.main, 1+len(p.alts))
 	}
 	out, code, err := s.runStream(ctx, p.issueCmd, 600, logf)
 	if err != nil {
@@ -131,12 +186,17 @@ func (s *CertificateService) issueExecute(ctx context.Context, logf TaskLogf, p 
 		CertName: p.certName, Domain: p.main,
 		Provider: "acme", Remark: strings.TrimSpace(p.in.Remark), AutoRenew: p.in.AutoRenew,
 		AcmeAccountID: p.in.AcmeAccountID, DnsAccountID: p.in.DnsAccountID,
-		Issuer: issuerLabel(p.ca), IssueLog: out,
+		Issuer: issuerLabel(p.ca), IssueLog: out, ChallengeType: p.in.ChallengeType,
 	}
 	c.AltDomains = saveAltDomains(p.alts)
-	if code != 0 && !strings.Contains(out, "Skipping. Next renewal time is") {
-		c.Status = "error"
-		_ = s.db.Create(c).Error // 失败日志也入库便于排查
+	if c.ChallengeType == challengeHTTP01 {
+		c.ACMEKeyType = p.keylen
+	}
+	if code != 0 && !(code == 2 && strings.Contains(out, "Skipping. Next renewal time is")) {
+		if c.ChallengeType != challengeHTTP01 {
+			c.Status = "error"
+			_ = s.db.Create(c).Error // DNS 兼容原语义；HTTP-01 失败记录在任务中心，修好路由可直接重试
+		}
 		return nil, errs.New(errs.CodeFileOpFailed, "error.fileOpFailed", "ACME 签发失败: "+acmeErrLine(out))
 	}
 	if code != 0 {
@@ -145,14 +205,37 @@ func (s *CertificateService) issueExecute(ctx context.Context, logf TaskLogf, p 
 			logf("info", "acme.sh 检测到有效证书未到续期窗口，复用现有证书继续部署")
 		}
 	}
-	if !p.in.AutoRenew {
+	// Another task or a synchronous import may have claimed the name while ACME
+	// was running. Never overwrite its live pair on the way to a duplicate row.
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	if err := s.requireFreeCertName(c.CertName); err != nil {
+		return nil, err
+	}
+	if c.ChallengeType == challengeHTTP01 {
+		if err := s.installHTTP01Cert(ctx, c, false); err != nil {
+			return nil, err
+		}
+	} else if !p.in.AutoRenew {
 		_, _ = s.run(ctx, fmt.Sprintf(acmeEnv+"%s --remove -d %s --ecc", acmeBin, p.main), 60)
 	} else if err := s.reinstallCertHook(ctx, c); err != nil {
 		return nil, err
 	}
 	s.probe(ctx, c)
+	if c.ChallengeType == challengeHTTP01 && (c.NotAfter == nil || !c.NotAfter.After(time.Now())) {
+		return nil, errs.Wrapc(errs.CodeFileOpFailed, "HTTP-01 签发后的证书未通过有效期检查")
+	}
 	refreshCertStatus(c)
-	if err := s.db.Create(c).Error; err != nil {
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(c).Error; err != nil {
+			return err
+		}
+		if c.ChallengeType == challengeHTTP01 && !p.in.AutoRenew {
+			// GORM applies the legacy default:true tag to a zero-value bool on Create.
+			return tx.Model(c).Update("auto_renew", false).Error
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	if logf != nil {
@@ -161,7 +244,7 @@ func (s *CertificateService) issueExecute(ctx context.Context, logf TaskLogf, p 
 	return c, nil
 }
 
-// Issue ACME DNS 挑战签发，证书入库并部署到 nginx certs（同步阻塞，供内部复用）。
+// Issue ACME 签发，证书入库并部署到 nginx certs（同步阻塞，供内部复用）。
 func (s *CertificateService) Issue(ctx context.Context, in CertIssueInput) (*model.Certificate, error) {
 	p, err := s.prepareIssue(ctx, in)
 	if err != nil {
@@ -184,7 +267,13 @@ func (s *CertificateService) deployCertToSites(ctx context.Context, logf TaskLog
 			failed = append(failed, fmt.Sprintf("#%d（站点不存在）", id))
 			continue
 		}
-		if err := s.sites.ApplyCert(ctx, &site, c.ID, c.CertName); err != nil {
+		var err error
+		if c.ChallengeType == challengeHTTP01 {
+			err = s.applyHTTP01Cert(ctx, &site, c)
+		} else {
+			err = s.sites.ApplyCert(ctx, &site, c.ID, c.CertName)
+		}
+		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s（%v）", site.Name, err))
 			logf("error", "站点 %s 部署失败: %v", site.Name, err)
 			continue
@@ -199,7 +288,12 @@ func (s *CertificateService) deployCertToSites(ctx context.Context, logf TaskLog
 
 // IssueTask 创建签发任务（返回任务 ID）：预备段同步快速失败，耗时执行进任务中心实时日志。
 func (s *CertificateService) IssueTask(ctx context.Context, in CertIssueInput) (map[string]any, error) {
-	if in.DnsAccountID == 0 {
+	mode, err := challengeType(in.ChallengeType)
+	if err != nil {
+		return nil, err
+	}
+	in.ChallengeType = mode
+	if mode == challengeDNS01 && in.DnsAccountID == 0 {
 		// dnsAccountId 缺省自动选第一个 DNS 账户（无任何账户才回落环境变量兜底；UI 有账户时必选非 0，语义不变）
 		var rows []model.DnsAccount
 		_ = s.db.Order("id").Limit(1).Find(&rows).Error
@@ -214,14 +308,25 @@ func (s *CertificateService) IssueTask(ctx context.Context, in CertIssueInput) (
 	if s.tasks == nil {
 		return nil, errs.Wrap(errs.ErrBadRequest, "任务服务不可用")
 	}
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
 	if s.tasks.HasRunning([]string{TaskCertIssue}, p.main) {
 		return nil, errs.Wrap(errs.ErrBadRequest, "该域名已有签发任务运行中，请稍后再试")
 	}
+	caller, scoped := rbac.CallerFrom(ctx)
 	task, err := s.tasks.StartTask(TaskCertIssue, "签发证书 "+p.main, p.main, 15*time.Minute,
 		func(ctx context.Context, logf TaskLogf) error {
+			if scoped {
+				ctx = rbac.WithCaller(ctx, caller)
+			}
 			cert, err := s.issueExecute(ctx, logf, p)
 			if err != nil {
 				return err
+			}
+			if mode == challengeHTTP01 && len(in.DeploySiteIDs) > 0 {
+				if _, err := s.http01Sites(ctx, append([]string{p.main}, p.alts...), in.DeploySiteIDs); err != nil {
+					return fmt.Errorf("证书已签发入库，部署站点校验未通过: %w", err)
+				}
 			}
 			return s.deployCertToSites(ctx, logf, cert, in.DeploySiteIDs)
 		})
@@ -271,8 +376,10 @@ func (s *CertificateService) Upload(ctx context.Context, in CertUploadInput) (*m
 	if !strings.Contains(in.CertPEM, "BEGIN CERTIFICATE") || !strings.Contains(in.KeyPEM, "PRIVATE KEY") {
 		return nil, errs.Wrap(errs.ErrBadRequest, "证书需为 PEM 格式（-----BEGIN CERTIFICATE-----），私钥需含 -----BEGIN ... PRIVATE KEY-----")
 	}
-	if _, err := s.byName(certName); err == nil {
-		return nil, errs.New(errs.CodeConflict, "error.conflict", "同名证书已存在")
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	if err := s.requireFreeCertName(certName); err != nil {
+		return nil, err
 	}
 
 	// 公钥匹配校验（x509 pubkey md5 vs 私钥 pubout md5）
@@ -337,8 +444,10 @@ func (s *CertificateService) SelfSigned(ctx context.Context, in CertSelfSignedIn
 	if !domainPattern.MatchString(main) {
 		return nil, errs.Wrap(errs.ErrBadRequest, "域名不合法: "+in.Domain)
 	}
-	if _, err := s.byName(main); err == nil {
-		return nil, errs.New(errs.CodeConflict, "error.conflict", "同名证书已存在")
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	if err := s.requireFreeCertName(main); err != nil {
+		return nil, err
 	}
 	days := in.Days
 	if days < 1 || days > 3650 {
@@ -372,6 +481,17 @@ func (s *CertificateService) byName(name string) (*model.Certificate, error) {
 		return nil, err
 	}
 	return &c, nil
+}
+
+func (s *CertificateService) requireFreeCertName(name string) error {
+	_, err := s.byName(name)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errs.New(errs.CodeConflict, "error.conflict", "证书已存在（同名），请先删除旧证书")
 }
 
 func (s *CertificateService) writeViaFiles(ctx context.Context, p, content string) error {
@@ -414,10 +534,10 @@ func (s *CertificateService) envAliCreds() (key, secret string, ok bool) {
 
 // DnsAccountItem 列表视图（密钥脱敏）。
 type DnsAccountItem struct {
-	ID       uint   `json:"id"`
-	Name     string `json:"name"`
-	Provider string `json:"provider"`
-	AccessKey string `json:"accessKey"`
+	ID        uint      `json:"id"`
+	Name      string    `json:"name"`
+	Provider  string    `json:"provider"`
+	AccessKey string    `json:"accessKey"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
