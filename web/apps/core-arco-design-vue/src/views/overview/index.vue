@@ -11,6 +11,7 @@ import DiskAnalysisCard from './components/DiskAnalysisCard.vue'
 import DockerUsageCard from './components/DockerUsageCard.vue'
 import StatusRing from './components/StatusRing.vue'
 import WelcomeBanner from './components/WelcomeBanner.vue'
+import { getDiskOverview } from './diskUsage'
 
 defineOptions({
   name: 'OverviewIndex',
@@ -163,10 +164,9 @@ function diskToneClass(p: number) {
   return 'text-emerald-500'
 }
 
-const rootDisk = computed(() => {
-  const disks = overview.value?.disks || []
-  return disks.find(d => d.mountpoint === '/') || disks.reduce<typeof disks[0] | undefined>((max, d) => (!max || d.usagePercent > max.usagePercent ? d : max), undefined)
-})
+const separateDisks = ref(false)
+const diskUsage = computed(() => getDiskOverview(overview.value?.disks ?? []))
+const hasMultipleDisks = computed(() => diskUsage.value.filesystems.length > 1)
 
 const loadPercent = computed(() => {
   const o = overview.value
@@ -236,12 +236,41 @@ const ringModalTitle = computed(() => (contentRing.value ? ringLabel.value[conte
           :sub="overview ? `${fmtBytes(overview.memory.used)} / ${fmtBytes(overview.memory.total)}` : '—'"
           @click="activeRing = 'mem'"
         />
-        <StatusRing
-          :percent="rootDisk?.usagePercent ?? 0"
-          :label="ringLabel.disk"
-          :sub="rootDisk ? rootDisk.mountpoint : '—'"
-          @click="activeRing = 'disk'"
-        />
+        <div class="flex flex-col min-w-0">
+          <label
+            v-if="hasMultipleDisks"
+            class="text-xs text-muted-foreground px-3 py-2 border border-b-0 rounded-t-xl bg-background flex gap-2 items-center justify-end"
+          >
+            <span>{{ $t('overview.disk.showSeparately') }}</span>
+            <FaSwitch v-model="separateDisks" :aria-label="$t('overview.disk.showSeparately')" />
+          </label>
+          <div v-if="hasMultipleDisks && separateDisks" class="p-3 border rounded-b-xl bg-background flex flex-1 flex-col gap-2">
+            <ul class="flex flex-col gap-3 max-h-40 overflow-y-auto" :aria-label="$t('overview.disk.title')">
+              <li v-for="disk in diskUsage.filesystems" :key="disk.mountpoint" class="min-w-0 space-y-1">
+                <div class="text-xs font-medium flex gap-2 items-baseline justify-between">
+                  <span class="font-mono break-all">{{ disk.mountpoint }}</span>
+                  <span class="shrink-0 tabular-nums" :class="diskToneClass(disk.usagePercent)">{{ disk.usagePercent.toFixed(1) }}%</span>
+                </div>
+                <div class="text-xs text-muted-foreground tabular-nums">
+                  {{ fmtBytes(disk.used) }} / {{ fmtBytes(disk.total) }}
+                </div>
+                <FaProgress class="h-1.5" :model-value="Math.min(100, disk.usagePercent)" aria-hidden="true" />
+              </li>
+            </ul>
+            <FaButton class="mt-auto self-end" variant="ghost" size="sm" @click="activeRing = 'disk'">
+              {{ $t('common.detail') }}
+            </FaButton>
+          </div>
+          <StatusRing
+            v-else
+            class="flex-1 min-w-0"
+            :class="{ 'rounded-t-none! hover:translate-y-0! hover:shadow-none!': hasMultipleDisks }"
+            :percent="diskUsage.summary?.usagePercent ?? 0"
+            :label="ringLabel.disk"
+            :sub="diskUsage.summary ? `${fmtBytes(diskUsage.summary.used)} / ${fmtBytes(diskUsage.summary.total)}` : '—'"
+            @click="activeRing = 'disk'"
+          />
+        </div>
       </div>
 
       <YdGPUOverview class="mt-4" :snapshot="overview?.gpu" />

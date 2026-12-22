@@ -71,6 +71,7 @@ export default {
 
   disk: {
     title: 'Disk Usage',
+    showSeparately: 'Show separately',
   },
 
   notify: {

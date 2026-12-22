@@ -739,3 +739,10 @@
 - **根因**：YdDataTable 分页接口设计为 `v-model:size`（每页条数），但组件 props 只声明了 `pageSize` 没声明 `size`——Vue 把 `size="20"` 当 **fallthrough attribute** 渲染到组件根 `<div size="20">`；fa 基座 UnoCSS 开着 **attributify preset**，`size="20"` 被解释为属性化工具类 `size-20`（= w-20 h-20 = 5rem×5rem = 80px 正方），把 flex 容器整个压成 80×80。排查弯路：getComputedStyle 的 width 是 used value（80px）、遍历 styleSheets 匹配不到来源规则（attributify 规则选择器格式特殊），几何量宽（逐层 parentElement 量 getBoundingClientRect）+ 移除属性实证（80→1634 瞬间恢复）才定位。
 - **规避/解决**：①组件凡是 `v-model:xxx`，props 必须同名声明 `xxx`（哪怕语义重复如 size/pageSize 并存），否则 fallthrough 上根元素——不止布局，还可能撞上 attributify/属性选择器；②通用组件根元素加 `w-full` 防御；③「DOM 完整但视觉缺一块」优先量几何（各层 width）而不是找 JS 报错——渲染没崩，是 CSS 把容器压小了。
 - **来源**：2026-10-12 深夜，v0.9.25 生产网站页塌缩（v0.9.26 修复，生产机经面板 API+浏览器自动化实证）。
+
+### 多盘切换与汇总必须使用同一组文件系统，而不是按挂载点数显示开关
+
+- **现象**：单盘绑定挂载或 Docker 的合并目录会产生多个挂载点；若按 `disks.length` 决定开关是否出现，汇总只有一个盘时也会出现「分别显示」。
+- **根因**：采集明细以挂载点为单位，首页切换以可独立计量容量的文件系统为单位；两个入口各自过滤也会使条目和汇总不一致。
+- **规避/解决**：开关、列表和汇总共用 `getDiskOverview()` 的去重结果，根文件系统同时有绑定挂载时优先显示 `/`。`StatusRing` 根节点已经是按钮，`FaSwitch` 与它做兄弟节点，保证切换不打开磁盘明细，也不会丢失键盘交互；原明细弹窗仍保留全部挂载点。
+- **来源**：2026-12-22，经典首页磁盘「分别显示」；多盘、单盘重复挂载、空数据及键盘切换验收。

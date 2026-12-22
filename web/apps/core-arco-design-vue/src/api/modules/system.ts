@@ -26,7 +26,7 @@ export interface SystemOverview {
   cpu: { logicalCount: number, physicalCount: number, modelName: string, usagePercent: number, perCore: number[] }
   memory: { total: number, used: number, available: number, usagePercent: number }
   swap: { total: number, used: number, available: number, usagePercent: number }
-  disks: { mountpoint: string, fsType: string, total: number, used: number, free: number, usagePercent: number }[]
+  disks: { mountpoint: string, device?: string, fsType: string, total: number, used: number, free: number, usagePercent: number }[]
   network: { rxTotal: number, txTotal: number, rxSpeedBps: number, txSpeedBps: number }
   load: { load1: number, load5: number, load15: number }
   collectedAt: string

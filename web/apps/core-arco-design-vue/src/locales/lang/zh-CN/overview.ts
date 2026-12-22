@@ -71,6 +71,7 @@ export default {
 
   disk: {
     title: '磁盘用量',
+    showSeparately: '分别显示',
   },
 
   notify: {

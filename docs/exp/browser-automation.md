@@ -47,3 +47,10 @@
 - **现象**：隔了多轮 cell 后对缓存过的 tab id 调 `tabs.get(id)`，报 `browser tab '...' could not be restored for activation`（列表里 id 还在），get 恢复不了；对它的一切操作全挂。
 - **规避/解决**：先 `tabs.list()` 重新发现，对**每个** id 依次 try-get 找到第一个可恢复的；都不行就 `tabs.close()` 旧的 + `tabs.new()` 重开（登录态在 localStorage/服务端，重开仅需重登）。长验收会话把 tab id 存字符串变量并每 cell 重新 list 校验。
 - **来源**：2026-10-11 深夜，M62 会话状态徽标验收（三个旧 tab 全部恢复失败）。
+
+### 本地 CDP 验收先确认页面目标，模拟登录要走前端实际存储流程
+
+- **现象**：连上了无头 Chrome 的调试 WebSocket，但导航报 `net::ERR_ABORTED`；选对页面后，提前写入原生 `localStorage.token`，应用仍跳回登录页。
+- **根因**：`/json/list` 首项可以是内置扩展的后台页，并不是待验收的页面；应用启动后代理存储并根据构建环境给键加前缀，注入的原生键不是账号 store 读取的键。
+- **规避/解决**：在临时 Chrome profile 中按 `type: page` 和预期 URL 选目标；模拟环境用回环 HTTP stub 返回登录和权限响应，实际通过登录表单进入页面，由应用自己写存储。不要依赖现有浏览器会话或真实测试凭据。
+- **来源**：2026-12-22，经典首页磁盘切换生产产物的独立浏览器验收。
