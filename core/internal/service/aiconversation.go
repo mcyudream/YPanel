@@ -41,7 +41,7 @@ func (s *AIService) ownedConversation(ctx context.Context, id uint) (*model.AICo
 }
 
 func defaultAISettings() AIChatSettings {
-	return AIChatSettings{Mode: aiModeConfirm, MaxRounds: 100, ContextLimit: 32768,
+	return AIChatSettings{Mode: aiModeConfirm, MaxRounds: 100,
 		MaxOutputTokens: 4096, AutoCompact: true, CompactThreshold: .8, RetainTurns: 4,
 		Skills: []string{}, Memory: true, Knowledge: true, Tools: true}
 }
@@ -55,8 +55,9 @@ func decodeAISettings(raw string) AIChatSettings {
 }
 
 func validateAISettings(v AIChatSettings) error {
-	if v.ContextLimit < 2048 || v.ContextLimit > 2_000_000 || v.MaxOutputTokens < 128 || v.MaxOutputTokens >= v.ContextLimit {
-		return errWrapAI("上下文需为 2048~2000000 tokens，输出上限需小于上下文且至少 128")
+	if v.ContextLimit < 0 || v.ContextLimit > aiMaxContext || (v.ContextLimit > 0 && v.ContextLimit < aiMinContext) ||
+		v.MaxOutputTokens < 128 || v.MaxOutputTokens >= aiMaxContext || (v.ContextLimit > 0 && v.MaxOutputTokens >= v.ContextLimit) {
+		return errWrapAI("上下文可跟随模型（0），或设置为 2048~2000000 tokens；输出上限需小于窗口且至少 128")
 	}
 	if v.CompactThreshold < .5 || v.CompactThreshold > .95 || v.RetainTurns < 1 || v.RetainTurns > 20 || v.MaxRounds < 10 || v.MaxRounds > 500 {
 		return errWrapAI("压缩阈值需为 50%~95%，保留轮次需为 1~20，工具轮次需为 10~500")
@@ -76,21 +77,18 @@ func (s *AIService) AIChatDefaults(ctx context.Context) AIChatSettings {
 		raw = s.settings.Get(fmt.Sprintf("ai.user.%d.defaults", aiOwner(ctx)), "")
 	}
 	cfg := decodeAISettings(raw)
-	if raw == "" {
-		if s.settings != nil {
-			cfg.MaxRounds = s.maxToolRoundsOf()
-		}
-		if p, err := s.DefaultProvider(); err == nil {
+	if raw == "" && s.settings != nil {
+		cfg.MaxRounds = s.maxToolRoundsOf()
+	}
+	if cfg.ProviderID == 0 {
+		if p, err := s.aiChatProvider(cfg); err == nil {
 			cfg.ProviderID = p.ID
 			cfg.Model = p.Model
-			c := modelCapabilities(p)
-			if c.ContextLimit > 0 {
-				cfg.ContextLimit = c.ContextLimit
+			if raw == "" {
+				if c := modelCapabilities(p); c.MaxOutputTokens >= 128 && c.MaxOutputTokens < aiMaxContext {
+					cfg.MaxOutputTokens = c.MaxOutputTokens
+				}
 			}
-			if c.MaxOutputTokens > 0 {
-				cfg.MaxOutputTokens = c.MaxOutputTokens
-			}
-			cfg.MaxOutputTokens = min(cfg.MaxOutputTokens, cfg.ContextLimit-128)
 		}
 	}
 	return cfg
@@ -273,8 +271,14 @@ func (s *AIService) ConversationSnapshot(ctx context.Context, id uint, before, l
 	usage.SummaryThrough = row.SummaryThrough
 	settings := decodeAISettings(row.Settings)
 	if usage.Limit == 0 {
-		usage.Limit = settings.ContextLimit
-		usage.OutputReserve = settings.MaxOutputTokens
+		capability := AIModelCapabilities{}
+		if settings.ContextLimit == 0 {
+			if p, err := s.aiChatProvider(settings); err == nil {
+				capability = modelCapabilities(p)
+			}
+		}
+		budget, _ := resolveAIChatBudget(settings, capability)
+		usage.Limit, usage.OutputReserve = budget.ContextLimit, budget.MaxOutputTokens
 	}
 	return &AIChatSnapshot{ConversationID: id, Title: row.Title, Version: row.Version, RunID: run.ID, Status: status, Messages: messages, Total: int(count), HasMore: end > len(messages), Settings: settings, Context: usage}, nil
 }

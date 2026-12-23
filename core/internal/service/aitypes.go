@@ -48,7 +48,7 @@ type AIChatSettings struct {
 	Model             string   `json:"model"`
 	Mode              string   `json:"mode"`
 	MaxRounds         int      `json:"maxRounds"`
-	ContextLimit      int      `json:"contextLimit"`
+	ContextLimit      int      `json:"contextLimit"` // 0 = follow model capability; positive = explicit preference
 	MaxOutputTokens   int      `json:"maxOutputTokens"`
 	AutoCompact       bool     `json:"autoCompact"`
 	CompactThreshold  float64  `json:"compactThreshold"`

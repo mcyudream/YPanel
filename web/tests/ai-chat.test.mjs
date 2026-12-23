@@ -8,6 +8,7 @@ import vm from 'node:vm'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import ts from 'typescript'
 import * as vue from 'vue'
+import { chatModelCapabilities, chatWindowPreview, chatWindowShortcuts } from '../apps/core-arco-design-vue/src/utils/aiContextWindow.ts'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const cryptoWithoutUUID = { getRandomValues: crypto.getRandomValues.bind(crypto) }
@@ -38,6 +39,7 @@ async function fixture(browserCrypto = crypto) {
   const modules = {
     vue,
     'pinia': { defineStore },
+    '@/locales': { i18n: { global: { t: key => key } } },
     '@/api/modules/ai': { default: { providers: async () => [] } },
     '@/api/modules/aiChat': { aiChatApi: api, defaultChatSettings: defaults, readChatStream: read },
     '@/store/modules/app/account': { useAppAccountStore: () => account },
@@ -155,6 +157,63 @@ test('cursor gaps abort promptly and fetch an atomic snapshot', async () => {
   assert.equal(e.messages.at(-1).content, 'atomic recovery')
   assert.equal(e.cursor, 8)
   leave()
+})
+
+test('clean SSE EOF while running fetches the terminal snapshot without restarting', async () => {
+  const f = await fixture()
+  let starts = 0
+  f.api.start = async () => {
+    starts++
+  }
+  const e = f.store.entry(1)
+  const leave = f.store.observe(e)
+  await sleep(10)
+  f.snapshots.set(1, snapshot(1, 'saved partial reply', 'error'))
+  f.sockets[0].resolve()
+  await sleep(80)
+  assert.equal(e.status, 'error')
+  assert.equal(e.messages.at(-1).content, 'saved partial reply')
+  assert.equal(e.error, '')
+  assert.equal(f.sockets.length, 1)
+  assert.equal(starts, 0)
+  leave()
+})
+
+test('a terminal event closes the browser subscription without waiting for socket EOF', async () => {
+  const f = await fixture()
+  const e = f.store.entry(1)
+  const leave = f.store.observe(e)
+  await sleep(10)
+  f.sockets[0].receive({ runId: 'run-1', eventId: 1, content: ' complete', done: true, status: 'done' })
+  await sleep(65)
+  assert.equal(f.sockets[0].signal.aborted, true)
+  assert.equal(e.messages.at(-1).content, 'base complete')
+  assert.equal(e.status, 'done')
+  assert.equal(e.error, '')
+  leave()
+})
+
+test('window preview reacts to model changes and preserves manual preferences', () => {
+  const providers = [{
+    id: 1,
+    isDefault: true,
+    model: 'wide',
+    capabilities: '{"wide":{"contextLimit":262144,"maxOutputTokens":2048},"largest":{"contextLimit":1000000}}',
+  }]
+  const cfg = { ...defaults(), providerId: 1, model: 'wide', contextLimit: 0 }
+  const preview = () => chatWindowPreview(cfg, chatModelCapabilities(providers, cfg))
+  assert.equal(preview().limit, 262_144)
+  assert.equal(preview().output, 2048)
+  cfg.model = 'largest'
+  assert.equal(preview().limit, 1_000_000)
+  assert.equal(preview().output, 4096)
+  cfg.model = 'unknown'
+  assert.equal(preview().modelLimit, 0)
+  assert.equal(preview().limit, 32_768)
+  cfg.contextLimit = 65_536
+  cfg.model = 'largest'
+  assert.equal(preview().limit, 65_536)
+  assert.deepEqual(chatWindowShortcuts.map(p => p.value), [262_144, 1_000_000])
 })
 
 for (const [name, browserCrypto] of [['native UUID', crypto], ['HTTP crypto', cryptoWithoutUUID]]) {

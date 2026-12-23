@@ -117,6 +117,13 @@ func (s *AIService) RunAgentChat(
 	if len(settings) > 0 {
 		cfg = settings[0]
 	}
+	if cfg.ContextLimit == 0 {
+		var err error
+		cfg, err = resolveAIChatBudget(cfg, modelCapabilities(provider))
+		if err != nil {
+			return err
+		}
+	}
 	// 权限档位（M60）：read_only 只读工具集；confirm 变更前确认；auto_edit 自动编辑；full 完全访问
 	mode = normalizeAIMode(mode)
 	rounds := s.maxToolRoundsOf()
@@ -211,7 +218,7 @@ func (s *AIService) RunAgentChat(
 				if len(chunk) == 0 {
 					return nil
 				}
-				if chunk[0] == '[' {
+				if (provider.APIType == "" || provider.APIType == "openai") && chunk[0] == '[' {
 					var probe []struct {
 						Function *json.RawMessage `json:"function"`
 					}

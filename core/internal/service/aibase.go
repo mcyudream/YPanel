@@ -280,8 +280,10 @@ func (s *AIService) ProviderModels(id uint, scopes ...context.Context) ([]string
 		return nil, err
 	}
 	endpoint := aiEndpoint(p)
-	if p.APIType == "anthropic" && !strings.HasSuffix(endpoint, "/v1") {
-		endpoint += "/v1"
+	if p.APIType == "anthropic" {
+		endpoint = aiAnthropicBase(p)
+	} else if p.APIType == "response" || p.APIType == "responses" {
+		endpoint = strings.TrimSuffix(endpoint, "/responses")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/models", nil)
 	if err != nil {
@@ -291,7 +293,7 @@ func (s *AIService) ProviderModels(id uint, scopes ...context.Context) ([]string
 	if p.APIType == "anthropic" {
 		req.Header.Del("Authorization")
 		req.Header.Set("x-api-key", p.APIKey)
-		req.Header.Set("anthropic-version", "2023-06-01")
+		req.Header.Set("anthropic-version", aiAnthropicVersion)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

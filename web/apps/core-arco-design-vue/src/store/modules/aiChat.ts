@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { markRaw, reactive, ref, watch } from 'vue'
 import aiApi from '@/api/modules/ai'
 import { aiChatApi, defaultChatSettings, readChatStream } from '@/api/modules/aiChat'
+import { i18n } from '@/locales'
 import { useAppAccountStore } from '@/store/modules/app/account'
 import { createUuid } from '@/utils/uuid'
 
@@ -39,6 +40,24 @@ export interface ChatEntry {
 }
 const errorText = (e: any) => String(e?.message || e)
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
+
+function waitToReattach(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    let timer: ReturnType<typeof setTimeout>
+    function finish() {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
 export const useAiChatStore = defineStore('aiChat', () => {
   const entries = reactive<Record<number, ChatEntry>>({})
   const providers = ref<AIProvider[]>([])
@@ -199,14 +218,15 @@ export const useAiChatStore = defineStore('aiChat', () => {
     connections.set(e, controller)
     const generation = epoch
     void (async () => {
-      let failures = 0
+      let noProgress = 0
       while (!controller.signal.aborted && e.status === 'running') {
         if (generation !== epoch) {
           break
         }
+        const initialRun = e.runId
+        const initialCursor = e.cursor
         let queue: Record<string, any>[] = []
         let timer: ReturnType<typeof setTimeout> | undefined
-        let gap = false
         const streamController = new AbortController()
         const abortStream = () => streamController.abort()
         controller.signal.addEventListener('abort', abortStream, { once: true })
@@ -220,9 +240,12 @@ export const useAiChatStore = defineStore('aiChat', () => {
           for (const ev of queue) {
             try {
               applyEvent(e, ev)
+              if (e.status !== 'running') {
+                streamController.abort()
+                break
+              }
             }
             catch {
-              gap = true
               streamController.abort()
               break
             }
@@ -236,48 +259,46 @@ export const useAiChatStore = defineStore('aiChat', () => {
             // Timers flush hidden tabs too; rAF alone would stall background rendering.
             timer ||= setTimeout(flush, 32)
           })
-          flush()
-          failures = 0
         }
-        catch (err) {
-          flush()
-          if (controller.signal.aborted) {
-            break
-          }
-          e.error = errorText(err)
-          failures++
+        catch {
+          // A cursor gap, terminal abort, or transport failure is resolved below
+          // against the server state, not by resubmitting the chat request.
         }
         finally {
+          flush()
           controller.signal.removeEventListener('abort', abortStream)
-          clearTimeout(timer)
-          e.connected = false
-        }
-        if (controller.signal.aborted || e.status !== 'running') {
-          break
-        }
-        if (gap || failures > 0) {
-          try {
-            const snapshot = await aiChatApi.snapshot(e.id)
-            if (controller.signal.aborted || generation !== epoch) {
-              break
-            }
-            applySnapshot(e, snapshot)
-          }
-          catch (err) {
-            e.error = errorText(err)
+          if (connections.get(e) === controller) {
+            e.connected = false
           }
         }
-        if (failures >= 5) {
-          e.error ||= '连接已断开，请重新连接'
+        if (controller.signal.aborted || generation !== epoch || e.status !== 'running') {
           break
         }
-        await new Promise<void>((resolve) => {
-          const delay = setTimeout(resolve, Math.min(8000, 600 * 2 ** failures))
-          controller.signal.addEventListener('abort', () => {
-            clearTimeout(delay)
-            resolve()
-          }, { once: true })
-        })
+        // A clean EOF is also a disconnect if the run never reported a terminal event.
+        try {
+          const snapshot = await aiChatApi.snapshot(e.id, 0, controller.signal)
+          if (controller.signal.aborted || generation !== epoch) {
+            break
+          }
+          applySnapshot(e, snapshot)
+        }
+        catch {
+          // Retain the last confirmed content when the snapshot is also unavailable.
+        }
+        if (controller.signal.aborted || generation !== epoch) {
+          break
+        }
+        if (e.status !== 'running') {
+          e.error = ''
+          break
+        }
+        noProgress = e.runId !== initialRun || e.cursor > initialCursor ? 0 : noProgress + 1
+        if (noProgress >= 5) {
+          e.error = i18n.global.t('aiAssistant.connectionRetryLimit')
+          break
+        }
+        e.error = i18n.global.t('aiAssistant.connectionLost')
+        await waitToReattach(Math.min(8000, 600 * 2 ** noProgress), controller.signal)
       }
     })().finally(() => {
       if (connections.get(e) === controller) {

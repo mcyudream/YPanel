@@ -3,6 +3,7 @@ import type { AIProvider, AISkill } from '@/api/modules/ai'
 import type { ChatEntry } from '@/store/modules/aiChat'
 import { skillApi } from '@/api/modules/ai'
 import { aiChatApi } from '@/api/modules/aiChat'
+import { chatModelCapabilities, chatWindowPreview, chatWindowShortcuts, maxChatWindow, minChatWindow } from '@/utils/aiContextWindow'
 import ModelSelect from './ModelSelect.vue'
 
 const props = defineProps<{
@@ -33,19 +34,36 @@ watch(visible, async (v) => {
 
   }
 })
-const temperatureSupported = computed(() => {
-  const p = props.providers.find(p => p.id === form.value.providerId)
-  try {
-    return JSON.parse(p?.capabilities || '{}')[form.value.model]?.temperature === true
+const capabilities = computed(() => chatModelCapabilities(props.providers, form.value))
+const temperatureSupported = computed(() => capabilities.value.temperature === true)
+const budget = computed(() => chatWindowPreview(form.value, capabilities.value))
+const windowSource = computed(() => {
+  if (!budget.value.automatic) {
+    return 'aiAssistant.windowCustom'
   }
-  catch {
-    return false
+  return budget.value.modelLimit ? 'aiAssistant.windowFromModel' : 'aiAssistant.windowFallback'
+})
+const budgetError = computed(() => {
+  const { contextLimit, maxOutputTokens } = form.value
+  if (contextLimit !== 0 && (!Number.isInteger(contextLimit) || contextLimit < minChatWindow || contextLimit > maxChatWindow)) {
+    return 'aiAssistant.windowRange'
   }
+  if (budget.value.modelLimit && contextLimit > budget.value.modelLimit) {
+    return 'aiAssistant.windowOverModel'
+  }
+  if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 128 || maxOutputTokens >= maxChatWindow
+    || (contextLimit > 0 && (maxOutputTokens >= contextLimit || (budget.value.modelOutput && maxOutputTokens > budget.value.modelOutput)))) {
+    return 'aiAssistant.outputRange'
+  }
+  return ''
 })
 function skill(name: string, checked: boolean) {
   form.value.skills = checked ? [...form.value.skills, name] : form.value.skills.filter(s => s !== name)
 }
 async function save() {
+  if (budgetError.value || saving.value) {
+    return
+  }
   saving.value = true
   try {
     if (!temperatureSupported.value) {
@@ -70,11 +88,46 @@ async function save() {
 </script>
 
 <template>
-  <FaModal v-model="visible" :title="$t('aiAssistant.settings')" class="max-w-3xl!" :footer="false">
+  <FaModal
+    v-model="visible"
+    :title="$t('aiAssistant.settings')"
+    class="max-w-3xl! sm:max-h-[80dvh]!"
+    content-class="min-h-0!"
+    footer-class="shrink-0!"
+    :closable="!saving"
+    :close-on-press-escape="!saving"
+    :close-on-click-overlay="!saving"
+  >
     <div class="text-sm space-y-5">
       <ModelSelect v-model:provider-id="form.providerId" v-model:model="form.model" :providers="providers" />
+      <div class="space-y-2">
+        <div class="flex flex-wrap gap-2 items-center">
+          <FaButton type="button" size="sm" :variant="budget.automatic ? 'default' : 'outline'" :aria-pressed="budget.automatic" @click="form.contextLimit = 0">
+            {{ $t('aiAssistant.windowAuto') }}
+          </FaButton>
+          <FaButton
+            v-for="preset in chatWindowShortcuts" :key="preset.value"
+            type="button" size="sm" :variant="form.contextLimit === preset.value ? 'default' : 'outline'"
+            :aria-pressed="form.contextLimit === preset.value" :disabled="budget.modelLimit > 0 && preset.value > budget.modelLimit"
+            :title="preset.value.toLocaleString()" @click="form.contextLimit = preset.value"
+          >
+            {{ preset.label }}
+          </FaButton>
+        </div>
+        <label class="block space-y-1.5">
+          <span class="text-xs text-muted-foreground">{{ $t('aiAssistant.window') }}</span>
+          <FaInput
+            :model-value="form.contextLimit || ''" type="number" class="w-full" min="0" :max="maxChatWindow"
+            :placeholder="$t('aiAssistant.windowAuto')" :aria-label="$t('aiAssistant.window')"
+            @update:model-value="value => form.contextLimit = Number(value ?? 0)"
+          />
+        </label>
+        <p class="text-xs text-muted-foreground">
+          {{ $t(windowSource, { tokens: budget.limit.toLocaleString(), reserve: budget.output.toLocaleString() }) }}
+        </p>
+      </div>
       <div class="gap-4 grid grid-cols-1 sm:grid-cols-2">
-        <label v-for="field in (['contextLimit', 'maxOutputTokens', 'retainTurns', 'maxRounds'] as const)" :key="field" class="space-y-1.5"><span class="text-xs text-muted-foreground">{{ $t(`aiAssistant.${{ contextLimit: 'window', maxOutputTokens: 'output', retainTurns: 'retain', maxRounds: 'rounds' }[field]}`) }}</span><FaInput v-model.number="form[field]" type="number" class="w-full" /></label>
+        <label v-for="field in (['maxOutputTokens', 'retainTurns', 'maxRounds'] as const)" :key="field" class="space-y-1.5"><span class="text-xs text-muted-foreground">{{ $t(`aiAssistant.${{ maxOutputTokens: 'output', retainTurns: 'retain', maxRounds: 'rounds' }[field]}`) }}</span><FaInput v-model.number="form[field]" type="number" class="w-full" /></label>
       </div>
       <label class="flex gap-3 items-center justify-between"><span>{{ $t('aiAssistant.autoCompact') }}</span><FaSwitch v-model="form.autoCompact" /></label>
       <label class="block space-y-2"><span class="text-xs text-muted-foreground">{{ $t('aiAssistant.threshold') }} · {{ Math.round(form.compactThreshold * 100) }}%</span><input v-model.number="form.compactThreshold" type="range" min="0.5" max="0.95" step="0.05" class="accent-primary w-full block"></label>
@@ -116,16 +169,21 @@ async function save() {
         </details>
       </div>
       <label class="text-xs flex gap-3 items-center justify-between"><span>{{ $t('aiAssistant.saveDefault') }}</span><FaSwitch v-model="asDefault" /></label>
-      <div v-if="error" class="text-xs text-red-500">
-        {{ error }}
-      </div>
-      <div class="flex gap-2 justify-end">
-        <FaButton variant="outline" @click="visible = false">
-          {{ $t('common.cancel') }}
-        </FaButton><FaButton :loading="saving" :disabled="entry.status === 'running'" @click="save">
-          {{ $t('common.save') }}
-        </FaButton>
-      </div>
     </div>
+    <template #footer>
+      <div class="w-full space-y-2">
+        <p v-if="error || budgetError" class="text-xs text-destructive" role="alert">
+          {{ error || $t(budgetError) }}
+        </p>
+        <div class="flex gap-2 justify-end">
+          <FaButton variant="outline" :disabled="saving" @click="visible = false">
+            {{ $t('common.cancel') }}
+          </FaButton>
+          <FaButton :loading="saving" :disabled="saving || entry.status === 'running' || !!budgetError" @click="save">
+            {{ $t('common.save') }}
+          </FaButton>
+        </div>
+      </div>
+    </template>
   </FaModal>
 </template>

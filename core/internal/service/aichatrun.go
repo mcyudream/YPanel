@@ -330,28 +330,16 @@ func (s *AIService) StartChat(ctx context.Context, in AIChatStart) (*AIChatSnaps
 	} else {
 		row = &model.AIConversation{OwnerID: aiOwner(ctx), Title: truncText(strings.TrimSpace(in.Content), 60)}
 	}
-	var provider *model.AIProvider
-	if in.Settings.ProviderID > 0 {
-		provider, err = s.ProviderByID(in.Settings.ProviderID)
-	} else {
-		provider, err = s.DefaultProvider()
-	}
+	provider, err := s.aiChatProvider(in.Settings)
 	if err != nil {
 		return nil, err
-	}
-	cp := *provider
-	provider = &cp
-	if in.Settings.Model != "" {
-		provider.Model = in.Settings.Model
 	}
 	in.Settings.ProviderID = provider.ID
 	in.Settings.Model = provider.Model
 	cap := modelCapabilities(provider)
-	if cap.ContextLimit > 0 && in.Settings.ContextLimit > cap.ContextLimit {
-		return nil, errWrapAI("会话窗口超过已配置的模型上限，请调整会话设置")
-	}
-	if cap.MaxOutputTokens > 0 && in.Settings.MaxOutputTokens > cap.MaxOutputTokens {
-		return nil, errWrapAI("输出预算超过已配置的模型上限")
+	budget, err := resolveAIChatBudget(in.Settings, cap)
+	if err != nil {
+		return nil, err
 	}
 	if in.Settings.Temperature != nil && !cap.Temperature {
 		return nil, errWrapAI("当前模型未声明支持温度参数")
@@ -363,7 +351,7 @@ func (s *AIService) StartChat(ctx context.Context, in AIChatStart) (*AIChatSnaps
 			return nil, err
 		}
 	}
-	if !modelCapabilities(provider).Vision {
+	if !cap.Vision {
 		for _, m := range history {
 			for _, a := range m.Attachments {
 				if a.Kind == "image" {
@@ -380,6 +368,7 @@ func (s *AIService) StartChat(ctx context.Context, in AIChatStart) (*AIChatSnaps
 	history = append(history, user)
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), aiRunTotalTimeout)
 	r := &chatRun{id: randAskID(), userID: aiOwner(ctx), requestID: requestKey, cancel: cancel, subs: map[chan aiRunEvent]struct{}{}, status: AIRunStatusRunning, doneCh: make(chan struct{}), builder: newAiMsgBuilder(history), startAt: time.Now(), settings: in.Settings}
+	r.usage = AIContextUsage{Limit: budget.ContextLimit, OutputReserve: budget.MaxOutputTokens, Estimated: true}
 	rawSettings, _ := json.Marshal(in.Settings)
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if row.ID == 0 {
@@ -423,7 +412,7 @@ func (s *AIService) StartChat(ctx context.Context, in AIChatStart) (*AIChatSnaps
 	}
 	s.runs.Store(row.ID, r)
 	snap := r.snapshot()
-	go s.executeChatRun(runCtx, r, provider, history, in.Scene, in.Focus)
+	go s.executeChatRun(runCtx, r, provider, budget, history, in.Scene, in.Focus)
 	return snap, nil
 }
 
@@ -447,7 +436,7 @@ func (s *AIService) checkpointRun(r *chatRun, status string) error {
 	})
 }
 
-func (s *AIService) executeChatRun(ctx context.Context, r *chatRun, provider *model.AIProvider, history []ChatMessage, scene, focus string) {
+func (s *AIService) executeChatRun(ctx context.Context, r *chatRun, provider *model.AIProvider, budget AIChatSettings, history []ChatMessage, scene, focus string) {
 	ctx = context.WithValue(ctx, aiRunContextKey{}, aiRunIdentity{UserID: r.userID, ConversationID: r.convoID, RunID: r.id})
 	status := aiRunStatusDone
 	checkpointStop := make(chan struct{})
@@ -512,7 +501,7 @@ func (s *AIService) executeChatRun(ctx context.Context, r *chatRun, provider *mo
 		time.AfterFunc(aiRunTTL, func() { s.runs.CompareAndDelete(r.convoID, r) })
 		slog.Info("ai run finished", "conversation", r.convoID, "run", r.id, "status", status)
 	}()
-	if err := s.RunAgentChat(ctx, r.emit, r.ping, provider, history, scene, focus, r.settings.Mode, r.settings.MaxRounds, r.settings); err != nil {
+	if err := s.RunAgentChat(ctx, r.emit, r.ping, provider, history, scene, focus, budget.Mode, budget.MaxRounds, budget); err != nil {
 		status = aiRunStatusError
 		if ctx.Err() != nil {
 			status = aiRunStatusStopped

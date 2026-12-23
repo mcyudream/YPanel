@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -15,10 +14,10 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tmc/langchaingo/llms"
-	"github.com/tmc/langchaingo/llms/anthropic"
 	"github.com/tmc/langchaingo/llms/openai"
 	"github.com/ypanel/core/internal/model"
 )
@@ -36,6 +35,7 @@ type aiHTTPDoer struct {
 type aiCheckedTransport struct {
 	owner *aiHTTPDoer
 	next  http.RoundTripper
+	idle  time.Duration
 }
 
 func (t aiCheckedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -49,9 +49,7 @@ func (t aiCheckedTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if err != nil {
 		return nil, err
 	}
-	body := &aiTimedBody{ReadCloser: resp.Body, remaining: 32 << 20}
-	body.timer = time.AfterFunc(120*time.Second, func() { _ = resp.Body.Close() })
-	resp.Body = body
+	resp.Body = newAITimedBody(resp.Body, 32<<20, t.idle)
 	return resp, nil
 }
 
@@ -69,13 +67,16 @@ func (d *aiHTTPDoer) normalizeModelRequest(req *http.Request) error {
 	if len(raw) > 128<<20 {
 		return errWrapAI("模型请求超过 128MB，请减少图片数量")
 	}
-	var payload map[string]any
+	var payload map[string]json.RawMessage
 	if err = json.Unmarshal(raw, &payload); err != nil {
 		return err
 	}
 	delete(payload, "temperature")
 	if d.temperature != nil {
-		payload["temperature"] = *d.temperature
+		payload["temperature"], err = json.Marshal(*d.temperature)
+		if err != nil {
+			return err
+		}
 	}
 	if d.protocol == "openai" || d.protocol == "" {
 		field := d.maxTokensField
@@ -86,12 +87,12 @@ func (d *aiHTTPDoer) normalizeModelRequest(req *http.Request) error {
 			}
 		}
 		value := payload["max_completion_tokens"]
-		if value == nil {
+		if len(value) == 0 || bytes.Equal(value, []byte("null")) {
 			value = payload["max_tokens"]
 		}
 		delete(payload, "max_tokens")
 		delete(payload, "max_completion_tokens")
-		if value != nil {
+		if len(value) != 0 && !bytes.Equal(value, []byte("null")) {
 			payload[field] = value
 		}
 	}
@@ -127,12 +128,16 @@ func aiEndpoint(p *model.AIProvider) string {
 	return "https://api.openai.com/v1"
 }
 func newAIHTTP(p *model.AIProvider) (*aiHTTPDoer, error) {
+	return newAIHTTPWithTimeouts(p, 45*time.Second, 120*time.Second)
+}
+
+func newAIHTTPWithTimeouts(p *model.AIProvider, firstHeader, idle time.Duration) (*aiHTTPDoer, error) {
 	origin, err := url.Parse(aiEndpoint(p))
 	if err != nil || origin.Hostname() == "" || origin.User != nil || origin.Fragment != "" || origin.RawQuery != "" || (origin.Scheme != "https" && origin.Scheme != "http") {
 		return nil, errWrapAI("AI 端点需为有效的 HTTP(S) 地址，不能含凭据、查询串或片段")
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 45 * time.Second
+	transport.ResponseHeaderTimeout = firstHeader
 	transport.TLSHandshakeTimeout = 15 * time.Second
 	transport.IdleConnTimeout = 60 * time.Second
 	transport.MaxIdleConnsPerHost = 4
@@ -166,7 +171,7 @@ func newAIHTTP(p *model.AIProvider) (*aiHTTPDoer, error) {
 		return nil, last
 	}
 	doer := &aiHTTPDoer{origin: origin, allowPrivate: p.AllowPrivate}
-	doer.client = &http.Client{Transport: aiCheckedTransport{owner: doer, next: transport}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	doer.client = &http.Client{Transport: aiCheckedTransport{owner: doer, next: transport, idle: idle}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > 3 {
 			return errWrapAI("AI 端点重定向过多")
 		}
@@ -202,27 +207,83 @@ func (d *aiHTTPDoer) Do(req *http.Request) (*http.Response, error) {
 }
 
 type aiTimedBody struct {
-	io.ReadCloser
+	body      io.ReadCloser
+	remaining int // only Read mutates the byte budget
+	idle      time.Duration
+	mu        sync.Mutex
 	timer     *time.Timer
-	remaining int
+	deadline  time.Time
+	closed    bool
+	timedOut  bool
+}
+
+func newAITimedBody(body io.ReadCloser, remaining int, idle time.Duration) *aiTimedBody {
+	r := &aiTimedBody{body: body, remaining: remaining, idle: idle, deadline: time.Now().Add(idle)}
+	r.mu.Lock()
+	r.timer = time.AfterFunc(idle, r.onIdle)
+	r.mu.Unlock()
+	return r
+}
+
+func (r *aiTimedBody) onIdle() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	// Reset can race an already queued callback. Recheck actual last activity.
+	if wait := time.Until(r.deadline); wait > 0 {
+		r.timer.Reset(wait)
+		r.mu.Unlock()
+		return
+	}
+	r.closed, r.timedOut = true, true
+	r.mu.Unlock()
+	_ = r.body.Close()
 }
 
 func (r *aiTimedBody) Read(p []byte) (int, error) {
-	if r.remaining <= 0 {
+	if r.remaining < 0 {
 		return 0, fmt.Errorf("AI 响应超过 32MB 上限")
 	}
-	n, err := r.ReadCloser.Read(p)
+	// One extra byte distinguishes an exact fit at EOF from an oversized body.
+	n, err := r.body.Read(p[:min(len(p), r.remaining+1)])
+	allowed := min(n, r.remaining)
 	r.remaining -= n
-	r.timer.Reset(120 * time.Second)
+	if r.remaining < 0 {
+		return allowed, fmt.Errorf("AI 响应超过 32MB 上限")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.timedOut {
+		return n, fmt.Errorf("上游连接空闲超时（%s 未收到数据）", r.idle)
+	}
+	if !r.closed && err == nil && n > 0 {
+		r.deadline = time.Now().Add(r.idle)
+		r.timer.Reset(r.idle)
+	}
 	return n, err
 }
-func (r *aiTimedBody) Close() error { r.timer.Stop(); return r.ReadCloser.Close() }
+
+func (r *aiTimedBody) Close() error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
+	r.timer.Stop()
+	r.mu.Unlock()
+	return r.body.Close()
+}
 
 func buildLLM(p *model.AIProvider, settings ...AIChatSettings) (llms.Model, error) {
 	if strings.TrimSpace(p.Model) == "" {
 		return nil, errWrapAI("尚未配置模型")
 	}
-	client, err := newAIHTTP(p)
+	// Long-context prefill and reasoning can be quiet before the first headers
+	// or between events. This is still bounded and cancelable; do not retry POSTs.
+	client, err := newAIHTTPWithTimeouts(p, 120*time.Second, 180*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -234,11 +295,7 @@ func buildLLM(p *model.AIProvider, settings ...AIChatSettings) (llms.Model, erro
 	}
 	switch p.APIType {
 	case "anthropic":
-		endpoint := aiEndpoint(p)
-		if !strings.HasSuffix(endpoint, "/v1") {
-			endpoint += "/v1"
-		}
-		return anthropic.New(anthropic.WithToken(p.APIKey), anthropic.WithModel(p.Model), anthropic.WithBaseURL(endpoint), anthropic.WithHTTPClient(client))
+		return &aiAnthropicModel{provider: *p, http: client}, nil
 	case "response", "responses":
 		return &aiResponsesModel{provider: *p, http: client}, nil
 	case "openai", "":
@@ -306,11 +363,13 @@ func responsesInput(messages []llms.MessageContent) ([]any, string, error) {
 					if err != nil {
 						return nil, "", err
 					}
-					var items []any
+					var items []json.RawMessage
 					if err := json.Unmarshal(raw, &items); err != nil {
 						return nil, "", err
 					}
-					input = append(input, items...)
+					for _, item := range items {
+						input = append(input, item)
+					}
 				}
 			}
 		}
@@ -321,20 +380,23 @@ func responsesInput(messages []llms.MessageContent) ([]any, string, error) {
 
 type aiResponseItem struct {
 	Type      string `json:"type"`
+	Status    string `json:"status"`
 	CallID    string `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 	Content   []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type    string `json:"type"`
+		Text    string `json:"text"`
+		Refusal string `json:"refusal"`
 	} `json:"content"`
 }
 type aiResponseResult struct {
-	Status string          `json:"status"`
-	Output json.RawMessage `json:"output"`
-	Error  *struct {
-		Message string `json:"message"`
-	} `json:"error"`
+	Status            string           `json:"status"`
+	Output            json.RawMessage  `json:"output"`
+	Error             *aiProviderError `json:"error"`
+	IncompleteDetails struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details"`
 	Usage struct {
 		Input  int `json:"input_tokens"`
 		Output int `json:"output_tokens"`
@@ -342,32 +404,161 @@ type aiResponseResult struct {
 }
 
 func responseChoice(result aiResponseResult) (*llms.ContentResponse, error) {
-	if result.Error != nil {
-		return nil, errWrapAI(result.Error.Message)
+	choice := &llms.ContentChoice{StopReason: result.Status, GenerationInfo: map[string]any{"InputTokens": result.Usage.Input, "OutputTokens": result.Usage.Output}}
+	out := &llms.ContentResponse{Choices: []*llms.ContentChoice{choice}}
+	var terminalErr error
+	switch {
+	case result.Error != nil || result.Status == "failed":
+		terminalErr = result.Error.failure("Responses 生成失败")
+	case result.Status == "incomplete":
+		switch reason := result.IncompleteDetails.Reason; reason {
+		case "max_output_tokens":
+			terminalErr = errWrapAI("Responses 达到输出上限，已保留部分回答；可调整输出上限后重试")
+		case "content_filter":
+			terminalErr = errWrapAI("Responses 因供应商内容过滤未完成")
+		default:
+			terminalErr = errWrapAI("Responses 未完成，已保留部分回答")
+		}
+	case result.Status != "completed":
+		terminalErr = errWrapAI("Responses 未返回完成状态")
 	}
 	var items []aiResponseItem
-	if err := json.Unmarshal(result.Output, &items); err != nil {
-		return nil, err
-	}
-	choice := &llms.ContentChoice{StopReason: result.Status, GenerationInfo: map[string]any{"InputTokens": result.Usage.Input, "OutputTokens": result.Usage.Output}}
-	for _, item := range items {
-		switch item.Type {
-		case "message":
-			for _, part := range item.Content {
-				if part.Type == "output_text" {
-					choice.Content += part.Text
-				}
+	if len(result.Output) != 0 {
+		if err := json.Unmarshal(result.Output, &items); err != nil {
+			if terminalErr != nil {
+				return nil, terminalErr
 			}
-		case "function_call":
-			choice.ToolCalls = append(choice.ToolCalls, llms.ToolCall{ID: item.CallID, Type: "function", FunctionCall: &llms.FunctionCall{Name: item.Name, Arguments: item.Arguments}})
+			return nil, fmt.Errorf("Responses 结束事件的 output 无法解析：%w", err)
+		}
+	} else if terminalErr == nil {
+		return nil, errWrapAI("Responses 完成事件缺少 output")
+	}
+	if items == nil && terminalErr == nil {
+		return nil, errWrapAI("Responses 完成事件的 output 不是列表")
+	}
+	var answer strings.Builder
+	var refusal bool
+	for _, item := range items {
+		if item.Type != "message" {
+			continue
+		}
+		for _, part := range item.Content {
+			switch part.Type {
+			case "output_text":
+				answer.WriteString(part.Text)
+			case "refusal":
+				answer.WriteString(part.Refusal)
+				refusal = true
+			}
 		}
 	}
-	if result.Status == "incomplete" {
-		choice.StopReason = "length"
+	choice.Content = answer.String()
+	if terminalErr != nil {
+		return out, terminalErr // partial output is display-only, never a tool turn
+	}
+	if refusal {
+		return out, errWrapAI("Responses 拒绝生成该回答")
+	}
+	seen := make(map[string]bool)
+	for _, item := range items {
+		if item.Type != "function_call" {
+			continue
+		}
+		if item.CallID == "" || item.Name == "" || seen[item.CallID] ||
+			(item.Status != "" && item.Status != "completed") || !aiToolArguments([]byte(item.Arguments)) {
+			return nil, errWrapAI("Responses 返回了不完整或重复的工具调用，未执行")
+		}
+		seen[item.CallID] = true
+		choice.ToolCalls = append(choice.ToolCalls, llms.ToolCall{ID: item.CallID, Type: "function", FunctionCall: &llms.FunctionCall{Name: item.Name, Arguments: item.Arguments}})
 	}
 	choice.Parts = []llms.ContentPart{llms.ThinkingContent{Thinking: choice.Content, Signature: responsesItemPrefix + base64.StdEncoding.EncodeToString(result.Output)}}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{choice}}, nil
+	return out, nil
 }
+
+func readResponsesStream(ctx context.Context, r io.Reader, cfg llms.CallOptions) (*llms.ContentResponse, error) {
+	var streamed strings.Builder
+	var result *llms.ContentResponse
+	var terminalErr error
+	doneItems := make(map[int]json.RawMessage)
+	err := consumeAIEvents(r, func(event string, raw []byte) (bool, error) {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("[DONE]")) {
+			return true, io.ErrUnexpectedEOF
+		}
+		var ev struct {
+			Type     string           `json:"type"`
+			Delta    json.RawMessage  `json:"delta"`
+			Message  string           `json:"message"`
+			Code     string           `json:"code"`
+			Error    *aiProviderError `json:"error"`
+			Response aiResponseResult `json:"response"`
+			Item     json.RawMessage  `json:"item"`
+			Index    *int             `json:"output_index"`
+		}
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			return false, fmt.Errorf("Responses 事件无法解析：%w", err)
+		}
+		if ev.Type == "" {
+			ev.Type = event
+		}
+		switch ev.Type {
+		case "response.output_text.delta", "response.refusal.delta", "response.reasoning_summary_text.delta":
+			var delta string
+			if err := json.Unmarshal(ev.Delta, &delta); err != nil {
+				return false, fmt.Errorf("Responses 文本增量无效：%w", err)
+			}
+			if ev.Type == "response.reasoning_summary_text.delta" {
+				return false, emitAIChunk(ctx, cfg, delta, "")
+			}
+			streamed.WriteString(delta)
+			return false, emitAIChunk(ctx, cfg, "", delta)
+		case "response.output_item.done":
+			if ev.Index != nil && *ev.Index >= 0 && len(ev.Item) > 0 {
+				doneItems[*ev.Index] = ev.Item
+			}
+		case "response.completed", "response.incomplete", "response.failed":
+			status := strings.TrimPrefix(ev.Type, "response.")
+			// Incomplete/failed events are authoritative even for imperfect gateways.
+			if ev.Response.Status == "" || status != "completed" {
+				ev.Response.Status = status
+			}
+			if ev.Response.Status == "completed" && len(doneItems) > 0 {
+				var canonical []json.RawMessage
+				if (len(ev.Response.Output) == 0 || json.Unmarshal(ev.Response.Output, &canonical) == nil) && len(canonical) == 0 {
+					// Some gateways send complete output items only in item.done.
+					// Require a contiguous ordered sequence; do not invent the missing items.
+					for i := range len(doneItems) {
+						item, ok := doneItems[i]
+						if !ok {
+							return true, errWrapAI("Responses 完成事件缺失部分输出块")
+						}
+						canonical = append(canonical, item)
+					}
+					ev.Response.Output, _ = json.Marshal(canonical)
+				}
+			}
+			result, terminalErr = responseChoice(ev.Response)
+			if result != nil {
+				if suffix, matches := strings.CutPrefix(result.Choices[0].Content, streamed.String()); matches {
+					if err := emitAIChunk(ctx, cfg, "", suffix); err != nil {
+						return true, err
+					}
+				}
+			}
+			return true, nil
+		case "error":
+			if ev.Error == nil {
+				ev.Error = &aiProviderError{Message: ev.Message, Code: ev.Code}
+			}
+			return true, ev.Error.failure("Responses 流错误")
+		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("Responses 流未正常结束，已保留生成内容：%w", err)
+	}
+	return result, terminalErr
+}
+
 func (m *aiResponsesModel) GenerateContent(ctx context.Context, messages []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
 	cfg := llms.CallOptions{}
 	for _, option := range options {
@@ -378,7 +569,10 @@ func (m *aiResponsesModel) GenerateContent(ctx context.Context, messages []llms.
 		return nil, err
 	}
 	stream := cfg.StreamingFunc != nil || cfg.StreamingReasoningFunc != nil
-	payload := map[string]any{"model": m.provider.Model, "input": input, "instructions": instructions, "store": false, "stream": stream, "include": []string{"reasoning.encrypted_content"}}
+	payload := map[string]any{"model": m.provider.Model, "input": input, "store": false, "stream": stream, "include": []string{"reasoning.encrypted_content"}}
+	if instructions != "" {
+		payload["instructions"] = instructions
+	}
 	if cfg.MaxTokens > 0 {
 		payload["max_output_tokens"] = cfg.MaxTokens
 	}
@@ -395,108 +589,26 @@ func (m *aiResponsesModel) GenerateContent(ctx context.Context, messages []llms.
 		}
 		payload["tools"] = tools
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, aiEndpoint(&m.provider)+"/responses", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+m.provider.APIKey)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.http.Do(req)
+	endpoint := strings.TrimSuffix(aiEndpoint(&m.provider), "/responses") + "/responses"
+	resp, err := m.http.postModel(ctx, endpoint, payload, stream, map[string]string{"Authorization": "Bearer " + m.provider.APIKey})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, errWrapAI(fmt.Sprintf("模型 HTTP %d：%s", resp.StatusCode, maskSensitive(string(raw))))
+	if aiEventStream(resp) {
+		return readResponsesStream(ctx, resp.Body, cfg)
 	}
-	emit := func(reasoning, text string) error {
-		if cfg.StreamingReasoningFunc != nil {
-			return cfg.StreamingReasoningFunc(ctx, []byte(reasoning), []byte(text))
-		}
-		if cfg.StreamingFunc != nil && text != "" {
-			return cfg.StreamingFunc(ctx, []byte(text))
-		}
-		return nil
+	var result aiResponseResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("Responses 返回的内容不是可用的 SSE 或 JSON：%w", err)
 	}
-	if !strings.Contains(resp.Header.Get("Content-Type"), "event-stream") {
-		var result aiResponseResult
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-			return nil, err
-		}
-		out, err := responseChoice(result)
-		if err == nil {
-			err = emit("", out.Choices[0].Content)
-		}
-		return out, err
-	}
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64<<10), 4<<20)
-	var data strings.Builder
-	var final *llms.ContentResponse
-	handle := func() error {
-		if data.Len() == 0 {
-			return nil
-		}
-		raw := data.String()
-		data.Reset()
-		var ev struct {
-			Type     string           `json:"type"`
-			Delta    string           `json:"delta"`
-			Message  string           `json:"message"`
-			Response aiResponseResult `json:"response"`
-		}
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			return err
-		}
-		switch ev.Type {
-		case "response.output_text.delta":
-			return emit("", ev.Delta)
-		case "response.reasoning_summary_text.delta":
-			return emit(ev.Delta, "")
-		case "response.completed", "response.incomplete":
-			out, err := responseChoice(ev.Response)
-			final = out
-			return err
-		case "response.failed":
-			if ev.Response.Error != nil {
-				return errWrapAI(ev.Response.Error.Message)
-			}
-			return errWrapAI("Responses 生成失败")
-		case "error":
-			return errWrapAI(ev.Message)
-		}
-		return nil
-	}
-	for scanner.Scan() {
-		line := strings.TrimSuffix(scanner.Text(), "\r")
-		if line == "" {
-			if err := handle(); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "data:") {
-			if data.Len() > 0 {
-				data.WriteByte('\n')
-			}
-			data.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+	out, err := responseChoice(result)
+	if out != nil {
+		if emitErr := emitAIChunk(ctx, cfg, "", out.Choices[0].Content); emitErr != nil {
+			return nil, emitErr
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	if err := handle(); err != nil {
-		return nil, err
-	}
-	if final == nil {
-		return nil, errWrapAI("Responses 流未正常结束，已保留生成内容")
-	}
-	return final, nil
+	return out, err
 }
 func mcpSafeToolName(server, tool string) string {
 	sum := sha256.Sum256([]byte(server + "\x00" + tool))

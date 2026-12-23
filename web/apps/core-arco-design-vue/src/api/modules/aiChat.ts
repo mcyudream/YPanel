@@ -52,7 +52,7 @@ export interface ChatSettings {
   model: string
   mode: 'read_only' | 'confirm' | 'auto_edit' | 'full'
   maxRounds: number
-  contextLimit: number
+  contextLimit: number // 0 = follow model; positive = custom window
   maxOutputTokens: number
   autoCompact: boolean
   compactThreshold: number
@@ -67,7 +67,7 @@ export interface ChatSettings {
   tools: boolean
 }
 export function defaultChatSettings(): ChatSettings {
-  return { providerId: 0, model: '', mode: 'confirm', maxRounds: 100, contextLimit: 32768, maxOutputTokens: 4096, autoCompact: true, compactThreshold: 0.8, retainTurns: 4, summaryProviderId: 0, summaryModel: '', systemPrompt: '', skills: [], memory: true, knowledge: true, tools: true }
+  return { providerId: 0, model: '', mode: 'confirm', maxRounds: 100, contextLimit: 0, maxOutputTokens: 4096, autoCompact: true, compactThreshold: 0.8, retainTurns: 4, summaryProviderId: 0, summaryModel: '', systemPrompt: '', skills: [], memory: true, knowledge: true, tools: true }
 }
 export interface ChatContext {
   tokens: number
@@ -132,7 +132,7 @@ export const aiChatApi = {
     pageSize?: number
     archived?: boolean
   } = {}) => (await api.get('api/v1/ai/conversations', { params, silent: true })).data as ConversationPage,
-  snapshot: async (id: number, before = 0) => (await api.get(`api/v1/ai/conversations/${id}`, { params: { before, limit: 50 }, silent: true })).data as ChatSnapshot,
+  snapshot: async (id: number, before = 0, signal?: AbortSignal) => (await api.get(`api/v1/ai/conversations/${id}`, { params: { before, limit: 50 }, signal, silent: true })).data as ChatSnapshot,
   update: (id: number, data: {
     title?: string
     pinned?: boolean

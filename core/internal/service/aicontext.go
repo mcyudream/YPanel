@@ -100,12 +100,16 @@ func (s *AIService) summarizeHistory(ctx context.Context, p *model.AIProvider, c
 		return "", err
 	}
 	limit := cfg.ContextLimit
-	if cap := modelCapabilities(&cp); cap.ContextLimit > 0 {
+	cap := modelCapabilities(&cp)
+	if cap.ContextLimit > 0 {
 		limit = cap.ContextLimit
+	} else if cp.ID != p.ID || cp.Model != p.Model {
+		// The main model's long window does not imply the summary model has it.
+		limit = aiFallbackContext
 	}
 	maxSummary := min(2048, cfg.MaxOutputTokens)
-	if c := modelCapabilities(&cp); c.MaxOutputTokens > 0 {
-		maxSummary = min(maxSummary, c.MaxOutputTokens)
+	if cap.MaxOutputTokens > 0 {
+		maxSummary = min(maxSummary, cap.MaxOutputTokens)
 	}
 	budget := limit - maxSummary - estimateAITokens(aiSummaryPrompt) - 512
 	if budget < 512 {
@@ -325,20 +329,15 @@ func (s *AIService) CompactConversation(ctx context.Context, id uint) error {
 	if cut <= row.SummaryThrough {
 		return errWrapAI("没有可压缩的旧轮次，可降低保留轮次后重试")
 	}
-	var p *model.AIProvider
-	if cfg.ProviderID > 0 {
-		p, err = s.ProviderByID(cfg.ProviderID)
-	} else {
-		p, err = s.DefaultProvider()
-	}
+	p, err := s.aiChatProvider(cfg)
 	if err != nil {
 		return err
 	}
-	cp := *p
-	if cfg.Model != "" {
-		cp.Model = cfg.Model
+	budget, err := resolveAIChatBudget(cfg, modelCapabilities(p))
+	if err != nil {
+		return err
 	}
-	next, err := s.summarizeHistory(ctx, &cp, cfg, history, row.Summary, row.SummaryThrough, cut)
+	next, err := s.summarizeHistory(ctx, p, budget, history, row.Summary, row.SummaryThrough, cut)
 	if err != nil {
 		return err
 	}

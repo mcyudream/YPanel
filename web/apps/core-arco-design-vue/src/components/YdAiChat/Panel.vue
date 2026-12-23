@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { aiChatApi } from '@/api/modules/aiChat'
 import YdAiBubble from '@/components/YdAiBubble/index.vue'
 import { useAiChat } from '@/composables/useAiChat'
+import { chatModelCapabilities } from '@/utils/aiContextWindow'
 import { createUuid } from '@/utils/uuid'
 import Attachment from './Attachment.vue'
 import Interaction from './Interaction.vue'
@@ -45,14 +46,7 @@ let resize: ResizeObserver | undefined
 let poll: ReturnType<typeof setInterval> | undefined
 const running = computed(() => e.value.status === 'running')
 const interaction = computed(() => running.value ? e.value.messages.at(-1)?.segments?.find(s => !s.done && s.askId && s.status === 'waiting') : undefined)
-const capabilities = computed(() => {
-  try {
-    return JSON.parse(store.providers.find(p => p.id === e.value.settings.providerId)?.capabilities || '{}')[e.value.settings.model] || {}
-  }
-  catch {
-    return {}
-  }
-})
+const capabilities = computed(() => chatModelCapabilities(store.providers, e.value.settings))
 const usage = computed(() => {
   const c = e.value.context
   return c?.tokens ? Math.round(c.tokens / Math.max(1, c.limit - c.outputReserve) * 100) : 0
@@ -134,14 +128,7 @@ async function remove() {
 }
 function setModel(value: string) {
   e.value.settings.model = value
-  const c = capabilities.value
-  if (c.contextLimit) {
-    e.value.settings.contextLimit = c.contextLimit
-  }
-  if (c.maxOutputTokens) {
-    e.value.settings.maxOutputTokens = Math.min(c.maxOutputTokens, e.value.settings.contextLimit - 128)
-  }
-  if (!c.temperature) {
+  if (!capabilities.value.temperature) {
     delete e.value.settings.temperature
   }
 }
@@ -296,7 +283,9 @@ defineExpose({ conversationId: computed(() => e.value.id) })
           <div class="text-sm font-medium truncate">
             {{ e.title || $t('ai.chat.title') }}
           </div><div class="text-[10px] text-muted-foreground mt-0.5">
-            <span v-if="running" class="text-primary inline-flex gap-1 items-center"><span class="rounded-full bg-primary size-1.5 animate-pulse" />{{ $t('aiAssistant.running') }}</span><span v-else>{{ e.id > 0 ? $t('aiAssistant.saved') : 'YPanel · YuDream' }}</span>
+            <span v-if="running" class="text-primary inline-flex gap-1 items-center"><span class="rounded-full bg-primary size-1.5 animate-pulse" />{{ $t('aiAssistant.running') }}</span>
+            <span v-else-if="e.status === 'error'" class="text-destructive">{{ $t('aiAssistant.failed') }}</span>
+            <span v-else>{{ e.id > 0 ? $t('aiAssistant.saved') : 'YPanel · YuDream' }}</span>
           </div>
         </div>
         <FaButton v-if="!wide || !sidebar" size="icon-sm" variant="ghost" :title="$t('aiAssistant.new')" @click="newChat">
