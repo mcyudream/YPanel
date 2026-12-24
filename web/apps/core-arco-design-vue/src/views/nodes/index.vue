@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import api from '@/api'
-import type { NodeItem } from '@/api/modules/node'
-import apiNode from '@/api/modules/node'
-import { nodeAssetApi } from '@/api/modules/node'
+import type { AgentUpgradeChannel, AgentUpgradePlan, NodeItem } from '@/api/modules/node'
 import type { NodeExecResult } from '@/api/modules/nodeexec'
+import api from '@/api'
+import apiNode, { nodeAssetApi, nodeDisplayName } from '@/api/modules/node'
 import { nodeExecApi } from '@/api/modules/nodeexec'
 import { i18n } from '@/locales'
+import { useTaskCenterStore } from '@/store/modules/taskCenter'
 import { useYwEmbed } from '@/views/desktop/embed'
 
 defineOptions({
@@ -49,16 +49,23 @@ async function loadMetrics() {
 }
 
 function fmtSpeed(n?: number) {
-  if (!n) return '0 B/s'
+  if (!n) {
+    return '0 B/s'
+  }
   const u = ['B/s', 'KB/s', 'MB/s', 'GB/s']
   let i = 0
   let v = n
-  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++ }
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024
+    i++
+  }
   return `${v.toFixed(1)} ${u[i]}`
 }
 
 function fmtUptime(sec?: number) {
-  if (!sec) return '—'
+  if (!sec) {
+    return '—'
+  }
   const d = Math.floor(sec / 86400)
   const h = Math.floor((sec % 86400) / 3600)
   return d > 0 ? i18n.global.t('nodes.uptimeDh', { d, h }) : i18n.global.t('nodes.uptimeHm', { h, m: Math.floor((sec % 3600) / 60) })
@@ -79,91 +86,118 @@ async function load() {
   }
 }
 
-// ---- M54 节点 agent 更新 ----
-const latestAgentVersion = ref('')
-const upgradingId = ref('')
-
-async function loadLatest() {
-  try {
-    const res = await api.get('api/v1/system/update/check', { silent: true })
-    latestAgentVersion.value = (res.data as any)?.latest || ''
-  }
-  catch {}
-}
-
-function versionLt(a?: string, b?: string) {
-  if (!a || !b) {
-    return false
-  }
-  const pa = a.replace(/^v/, '').split('.').map(x => Number.parseInt(x) || 0)
-  const pb = b.replace(/^v/, '').split('.').map(x => Number.parseInt(x) || 0)
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] || 0) !== (pb[i] || 0)) {
-      return (pa[i] || 0) < (pb[i] || 0)
-    }
-  }
-  return false
-}
-
-function agentUpgradable(n: NodeItem) {
-  // 旧版 agent 未上报版本时也提示可更新（升级一次后恢复版本上报）
-  return Boolean(n.remote && n.online && latestAgentVersion.value && (!n.version || versionLt(n.version, latestAgentVersion.value)))
-}
-
-// M69 可选更新源：auto=后端自动选（gitee>gitlab>github 首个可用），或手动指定
+// 节点的升级检查与面板的自更新权限和架构无关。
+const { auth } = useAppAuth()
+const tasks = useTaskCenterStore()
 const agentUpgradeModal = ref(false)
 const agentUpgradeNode = ref<NodeItem | null>(null)
-const agentUpgradeSource = ref<'auto' | 'github' | 'gitee' | 'gitlab'>('auto')
-const agentSourceOptions = [
-  { label: i18n.global.t('nodes.agentSourceAuto'), value: 'auto' },
-  { label: 'Gitee', value: 'gitee' },
-  { label: 'GitLab', value: 'gitlab' },
-  { label: 'GitHub', value: 'github' },
-]
+const agentUpgradeSource = ref<'auto' | AgentUpgradeChannel>('auto')
+const agentUpgradePlan = ref<AgentUpgradePlan>()
+const agentChecking = ref(false)
+const agentSubmitting = ref(false)
+const agentCheckError = ref('')
+const agentSubmitError = ref('')
+let agentCheck: AbortController | undefined
 
-function openAgentUpgrade(n: NodeItem) {
-  agentUpgradeNode.value = n
-  agentUpgradeSource.value = 'auto'
-  agentUpgradeModal.value = true
+const agentSourceNames: Record<AgentUpgradeChannel, string> = { gitee: 'Gitee', gitlab: 'GitLab', github: 'GitHub' }
+const agentSourceOptions = computed(() => [
+  { label: i18n.global.t('nodes.agentSourceAuto'), value: 'auto' },
+  ...Object.entries(agentSourceNames).map(([value, label]) => {
+    const version = agentUpgradePlan.value?.sources.find(s => s.source === value)?.version
+    return { label: version ? `${label} · ${version}` : label, value }
+  }),
+])
+const agentTarget = computed(() => {
+  const plan = agentUpgradePlan.value
+  if (!plan) {
+    return undefined
+  }
+  return agentUpgradeSource.value === 'auto'
+    ? { source: plan.source, version: plan.latest, updatable: plan.updatable, reason: plan.reason }
+    : plan.sources.find(s => s.source === agentUpgradeSource.value)
+})
+
+function upgradeError(err: unknown, fallback: string) {
+  return err && typeof err === 'object' && 'message' in err && typeof err.message === 'string' && err.message
+    ? err.message
+    : i18n.global.t(fallback)
 }
 
-async function upgradeAgent(n: NodeItem) {
-  agentUpgradeModal.value = false
-  const modal = useFaModal()
-  modal.confirm({
-    title: i18n.global.t('nodes.agentUpgradeTitle'),
-    content: i18n.global.t('nodes.agentUpgradeConfirm', { name: n.name, from: n.version || '-', to: latestAgentVersion.value }),
-    onConfirm: async () => {
-      upgradingId.value = n.id
-      try {
-        const { taskId } = await apiNode.upgradeAgent(n.id, agentUpgradeSource.value === 'auto' ? '' : agentUpgradeSource.value)
-        useFaToast().info(i18n.global.t('nodes.agentUpgradeStarted'))
-        // 轮询任务终态（下载+推送+切换，可能数分钟）
-        for (let i = 0; i < 300; i++) {
-          await new Promise(r => setTimeout(r, 2000))
-          try {
-            const t = await api.get(`api/v1/tasks/${taskId}`, { silent: true }).then(r => r.data)
-            if (t.status === 'success') {
-              useFaToast().success(i18n.global.t('nodes.agentUpgradeDone', { version: latestAgentVersion.value }))
-              break
-            }
-            if (t.status === 'failed') {
-              useFaToast().error(i18n.global.t('nodes.agentUpgradeFailed'), { description: t.error || '' })
-              break
-            }
-          }
-          catch {}
-        }
-        await load()
-      }
-      catch (e: any) {
-        useFaToast().error(i18n.global.t('common.opFailed'), { description: e?.message })
-      }
-      finally {
-        upgradingId.value = ''
-      }
-    },
-  })
+async function checkAgentUpgrade() {
+  const node = agentUpgradeNode.value
+  if (!node || agentChecking.value || !agentUpgradeModal.value) {
+    return
+  }
+  const check = new AbortController()
+  agentCheck = check
+  agentChecking.value = true
+  agentUpgradePlan.value = undefined
+  agentCheckError.value = ''
+  agentSubmitError.value = ''
+  try {
+    const plan = await apiNode.checkAgentUpdate(node.id, check.signal)
+    if (!check.signal.aborted) {
+      agentUpgradePlan.value = plan
+    }
+  }
+  catch (err) {
+    if (!check.signal.aborted) {
+      agentCheckError.value = upgradeError(err, 'nodes.agentCheckFailed')
+    }
+  }
+  finally {
+    if (agentCheck === check) {
+      agentChecking.value = false
+      agentCheck = undefined
+    }
+  }
+}
+
+function openAgentUpgrade(node: NodeItem) {
+  agentUpgradeNode.value = node
+  agentUpgradeSource.value = 'auto'
+  agentUpgradeModal.value = true
+  void checkAgentUpgrade()
+}
+
+function cancelAgentCheck() {
+  agentCheck?.abort()
+  agentCheck = undefined
+  agentChecking.value = false
+}
+
+watch(agentUpgradeModal, (open) => {
+  if (!open) {
+    cancelAgentCheck()
+  }
+})
+watch(agentUpgradeSource, () => {
+  agentSubmitError.value = ''
+})
+
+async function submitAgentUpgrade() {
+  const node = agentUpgradeNode.value
+  if (!node || !agentTarget.value?.updatable || agentSubmitting.value) {
+    return
+  }
+  const source = agentUpgradeSource.value === 'auto' ? '' : agentUpgradeSource.value
+  agentSubmitting.value = true
+  agentSubmitError.value = ''
+  try {
+    const { taskId } = await apiNode.upgradeAgent(node.id, source)
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+      throw new Error(i18n.global.t('nodes.agentTaskMissing'))
+    }
+    agentUpgradeModal.value = false
+    tasks.open(taskId)
+    useFaToast().info(i18n.global.t('nodes.agentUpgradeStarted'))
+  }
+  catch (err) {
+    agentSubmitError.value = upgradeError(err, 'nodes.agentSubmitFailed')
+  }
+  finally {
+    agentSubmitting.value = false
+  }
 }
 
 async function genCode() {
@@ -270,7 +304,9 @@ function openAsset(n: { id: string, name: string }) {
 }
 
 async function saveAsset() {
-  if (!assetTarget.value) return
+  if (!assetTarget.value) {
+    return
+  }
   assetSaving.value = true
   try {
     await nodeAssetApi.update(assetTarget.value.id, {
@@ -292,13 +328,14 @@ async function saveAsset() {
 }
 
 function remainingValueText(n: any) {
-  if (n.remainingValue === '' || n.remainingValue === undefined) return '—'
+  if (n.remainingValue === '' || n.remainingValue === undefined) {
+    return '—'
+  }
   return `${i18n.global.t('nodes.remainingValue')} ${n.remainingValue}`
 }
 
 onMounted(() => {
   load()
-  loadLatest()
   timer = setInterval(() => {
     load()
     loadMetrics()
@@ -306,6 +343,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelAgentCheck()
   if (timer) {
     clearInterval(timer)
   }
@@ -316,7 +354,7 @@ onBeforeUnmount(() => {
   <div>
     <FaPageHeader>
       <template #title>
-        <div class="flex items-center gap-2">
+        <div class="flex gap-2 items-center">
           <YdMorphIcon name="network" :size="24" />
           <span>{{ $t('nodes.title') }}</span>
         </div>
@@ -324,7 +362,7 @@ onBeforeUnmount(() => {
       <template #description>
         <span>{{ $t('nodes.description') }}</span>
       </template>
-      <div class="flex items-center gap-2">
+      <div class="flex gap-2 items-center">
         <FaButton variant="outline" size="sm" @click="openExec">
           <YdMorphIcon name="terminal-square" :size="14" class="mr-1" /> {{ $t('nodes.batchCmd') }}
         </FaButton>
@@ -335,65 +373,63 @@ onBeforeUnmount(() => {
     </FaPageHeader>
 
     <FaPageMain>
-      <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div class="gap-4 grid md:grid-cols-2 xl:grid-cols-3">
         <div
           v-for="n in cards"
           :key="n.id"
-          class="cursor-pointer rounded-lg border bg-background p-4 transition-shadow hover:shadow-md"
+          class="p-4 border rounded-lg bg-background cursor-pointer transition-shadow hover:shadow-md"
           @click="goDetail(n.id)"
         >
           <div class="flex items-start justify-between">
-            <div class="flex items-center gap-2">
+            <div class="flex gap-2 items-center">
               <YdMorphIcon name="server" :size="22" class="text-primary opacity-80" />
               <div>
-                <div class="flex items-center gap-2 font-medium">
+                <div class="font-medium flex gap-2 items-center">
                   {{ n.name }}
-                  <span v-if="!n.remote" class="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">{{ $t('nodes.local') }}</span>
+                  <span v-if="!n.remote" class="text-xs text-primary px-2 py-0.5 rounded-full bg-primary/10">{{ $t('nodes.local') }}</span>
                 </div>
-                <div v-if="n.remote" class="font-mono text-xs text-muted-foreground">
+                <div v-if="n.remote" class="text-xs text-muted-foreground font-mono">
                   {{ n.addr }}<span v-if="n.hostname && n.hostname !== n.name"> · {{ n.hostname }}</span>
                 </div>
-                <div v-else-if="n.hostname && n.hostname !== n.name" class="font-mono text-xs text-muted-foreground">{{ n.hostname }}</div>
+                <div v-else-if="n.hostname && n.hostname !== n.name" class="text-xs text-muted-foreground font-mono">
+                  {{ n.hostname }}
+                </div>
               </div>
             </div>
-            <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs" :class="n.online ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-600'">
-              <span class="inline-block size-1.5 rounded-full" :class="n.online ? 'animate-pulse bg-current' : 'bg-current'" />
+            <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 items-center" :class="n.online ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-600'">
+              <span class="rounded-full size-1.5 inline-block" :class="n.online ? 'animate-pulse bg-current' : 'bg-current'" />
               {{ n.online ? $t('nodes.online') : $t('nodes.offline') }}
             </span>
           </div>
 
           <!-- 实时指标 -->
-          <div v-if="n.online && n.metric" class="mt-3 grid grid-cols-3 gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-            <span>CPU <b class="font-mono tabular-nums text-foreground">{{ n.metric.cpu?.toFixed(1) ?? '—' }}%</b></span>
-            <span>{{ $t('nodes.memory') }} <b class="font-mono tabular-nums text-foreground">{{ n.metric.mem?.toFixed(1) ?? '—' }}%</b></span>
-            <span>{{ $t('nodes.load') }} <b class="font-mono tabular-nums text-foreground">{{ n.metric.load1?.toFixed(2) ?? '—' }}</b></span>
+          <div v-if="n.online && n.metric" class="text-xs text-muted-foreground mt-3 gap-x-4 gap-y-1.5 grid grid-cols-3">
+            <span>CPU <b class="text-foreground font-mono tabular-nums">{{ n.metric.cpu?.toFixed(1) ?? '—' }}%</b></span>
+            <span>{{ $t('nodes.memory') }} <b class="text-foreground font-mono tabular-nums">{{ n.metric.mem?.toFixed(1) ?? '—' }}%</b></span>
+            <span>{{ $t('nodes.load') }} <b class="text-foreground font-mono tabular-nums">{{ n.metric.load1?.toFixed(2) ?? '—' }}</b></span>
             <span>↓ {{ fmtSpeed(n.metric.rxSpeed) }}</span>
             <span>↑ {{ fmtSpeed(n.metric.txSpeed) }}</span>
             <span>{{ $t('nodes.uptimeLabel', { t: fmtUptime(n.metric.uptime) }) }}</span>
           </div>
-          <div v-if="(n as any).monthlyPrice || (n as any).expireDate" class="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <div v-if="(n as any).monthlyPrice || (n as any).expireDate" class="text-xs text-muted-foreground mt-2 flex gap-2 items-center">
             <span>{{ (n as any).monthlyPrice }}</span>
             <span v-if="(n as any).expireDate">· {{ $t('nodes.expiryLeft', { date: String((n as any).expireDate).slice(0, 10), n: (n as any).daysLeft }) }}</span>
             <span class="text-amber-600">{{ remainingValueText(n) }}</span>
           </div>
-          <div v-else-if="!n.online" class="mt-3 text-xs text-red-500">
+          <div v-else-if="!n.online" class="text-xs text-red-500 mt-3">
             {{ n.metric?.error || $t('nodes.unreachable') }}
           </div>
 
           <!-- 系统信息 + 快捷入口 -->
-          <div class="mt-3 flex items-center justify-between border-t pt-3">
-            <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <div class="mt-3 pt-3 border-t flex items-center justify-between">
+            <span class="text-xs text-muted-foreground flex gap-1.5 items-center">
               {{ [n.os, n.arch, n.version].filter(Boolean).join(' · ') || '—' }}
-              <span
-                v-if="n.remote && agentUpgradable(n)"
-                class="rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600"
-                :title="$t('nodes.agentUpgradableTip', { latest: latestAgentVersion })"
-              >{{ $t('nodes.agentUpgradable') }}</span>
             </span>
-            <div class="flex items-center gap-1">
+            <div class="flex gap-1 items-center">
               <FaButton
-                v-if="n.remote && agentUpgradable(n)" variant="ghost" size="icon-sm"
-                :title="$t('nodes.agentUpgradeBtn')" :loading="upgradingId === n.id" @click.stop="openAgentUpgrade(n)"
+                v-if="n.remote && auth('node:manage')" variant="ghost" size="icon-sm"
+                :title="$t(n.online ? 'nodes.agentUpgradeBtn' : 'nodes.offline')"
+                :aria-label="$t('nodes.agentUpgradeBtn')" :disabled="!n.online" @click.stop="openAgentUpgrade(n)"
               >
                 <FaIcon name="i-lucide:arrow-up-circle" class="text-sm text-amber-600" />
               </FaButton>
@@ -422,7 +458,7 @@ onBeforeUnmount(() => {
           <label
             v-for="n in nodes.filter(x => x.online)"
             :key="n.id"
-            class="flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors"
+            class="text-xs px-2 py-1 border rounded-md flex gap-1.5 cursor-pointer transition-colors items-center"
             :class="execSelected.includes(n.id) ? 'border-primary bg-primary/10' : 'border-border'"
           >
             <input v-model="execSelected" type="checkbox" :value="n.id" class="hidden">
@@ -432,23 +468,27 @@ onBeforeUnmount(() => {
         </div>
         <textarea
           v-model="execCommand"
-          class="h-20 w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-[13px] outline-none focus:ring-1 focus:ring-primary"
+          class="text-[13px] font-mono p-2 outline-none border border-input rounded-md bg-background h-20 w-full resize-y focus:ring-1 focus:ring-primary"
           :placeholder="$t('nodes.execPh')"
           spellcheck="false"
         />
-        <FaButton :loading="execRunning" @click="doExec">{{ $t('nodes.execute') }}</FaButton>
-        <div v-for="r in execResults" :key="r.nodeId" class="rounded-md border p-2">
-          <div class="mb-1 flex items-center gap-2 text-xs">
-            <span class="rounded-full px-2 py-0.5" :class="r.ok ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-600'">
+        <FaButton :loading="execRunning" @click="doExec">
+          {{ $t('nodes.execute') }}
+        </FaButton>
+        <div v-for="r in execResults" :key="r.nodeId" class="p-2 border rounded-md">
+          <div class="text-xs mb-1 flex gap-2 items-center">
+            <span class="px-2 py-0.5 rounded-full" :class="r.ok ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-600'">
               {{ r.name || r.nodeId }} · {{ r.ok ? $t('common.success') : $t('common.failed') }}
             </span>
             <span v-if="r.error" class="text-red-500">{{ r.error }}</span>
           </div>
-          <pre v-if="r.output" class="max-h-40 overflow-auto whitespace-pre-wrap bg-muted/50 p-2 font-mono text-xs">{{ r.output }}</pre>
+          <pre v-if="r.output" class="text-xs font-mono p-2 bg-muted/50 max-h-40 whitespace-pre-wrap overflow-auto">{{ r.output }}</pre>
         </div>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="execVisible = false">{{ $t('common.close') }}</FaButton>
+        <FaButton variant="outline" @click="execVisible = false">
+          {{ $t('common.close') }}
+        </FaButton>
       </template>
     </FaModal>
 
@@ -458,32 +498,34 @@ onBeforeUnmount(() => {
         <div class="text-sm text-muted-foreground">
           {{ $t('nodes.pairDesc') }}
         </div>
-        <div class="rounded-md bg-muted/60 p-3 font-mono text-[13px] break-all select-all">
+        <div class="text-[13px] font-mono p-3 rounded-md bg-muted/60 select-all break-all">
           {{ pairCommand }}
         </div>
         <div class="text-xs text-muted-foreground">
-          {{ $t('nodes.pairCode') }} <code class="rounded bg-muted px-1">{{ pairCode }}</code> {{ $t('nodes.pairCodeNote') }}
+          {{ $t('nodes.pairCode') }} <code class="px-1 rounded bg-muted">{{ pairCode }}</code> {{ $t('nodes.pairCodeNote') }}
         </div>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="pairVisible = false">{{ $t('common.close') }}</FaButton>
+        <FaButton variant="outline" @click="pairVisible = false">
+          {{ $t('common.close') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- M43：节点资产 -->
     <FaModal v-model="assetVisible" :title="$t('nodes.assetTitle', { name: assetTarget?.name || '' })" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="grid grid-cols-2 gap-3">
+        <div class="gap-3 grid grid-cols-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">{{ $t('nodes.expiry') }}</span>
-            <input v-model="assetForm.expireDate" type="date" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus:border-primary">
+            <input v-model="assetForm.expireDate" type="date" class="text-sm px-2 outline-none border border-input rounded-md bg-background h-9 w-full focus:border-primary">
           </label>
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">{{ $t('nodes.priceHint') }}</span>
             <FaInput v-model="assetForm.monthlyPrice" class="w-full" />
           </label>
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="gap-3 grid grid-cols-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">{{ $t('nodes.quotaHint') }}</span>
             <FaInput v-model="assetForm.trafficQuotaGB" type="number" class="w-full" />
@@ -493,29 +535,70 @@ onBeforeUnmount(() => {
             <FaInput v-model="assetForm.assetRemark" class="w-full" />
           </label>
         </div>
-        <p class="text-xs text-muted-foreground">{{ $t('nodes.remainingFormula') }}</p>
+        <p class="text-xs text-muted-foreground">
+          {{ $t('nodes.remainingFormula') }}
+        </p>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="assetVisible = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton :loading="assetSaving" @click="saveAsset">{{ $t('common.save') }}</FaButton>
+        <FaButton variant="outline" @click="assetVisible = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="assetSaving" @click="saveAsset">
+          {{ $t('common.save') }}
+        </FaButton>
       </template>
     </FaModal>
 
-    <!-- M69 可选更新源：agent 一键更新（源可选，空=自动） -->
-    <FaModal v-model:open="agentUpgradeModal" :title="$t('nodes.agentUpgradeTitle')" @ok="upgradeAgent(agentUpgradeNode!)" @cancel="agentUpgradeModal = false">
-      <div class="flex flex-col gap-3">
-        <p class="text-sm text-muted-foreground">
-          {{ $t('nodes.agentUpgradeConfirm', {
-            name: agentUpgradeNode?.name,
-            from: agentUpgradeNode?.version || '-',
-            to: latestAgentVersion,
-          }) }}
+    <FaModal
+      v-model="agentUpgradeModal"
+      :title="$t('nodes.agentUpgradeTitle')"
+      :closable="!agentSubmitting"
+      :close-on-press-escape="!agentSubmitting"
+      :close-on-click-overlay="!agentSubmitting"
+      class="max-w-lg!"
+    >
+      <div class="text-sm flex flex-col gap-3">
+        <p class="text-muted-foreground break-words">
+          {{ $t('nodes.agentUpgradeNode', { name: nodeDisplayName(agentUpgradeNode), from: agentUpgradePlan?.agentVersion || agentUpgradeNode?.version || '—' }) }}
         </p>
-        <label class="flex flex-col gap-1 text-sm">
-          <span>{{ $t('nodes.agentUpgradeSource') }}</span>
-          <YdSelect v-model="agentUpgradeSource" :options="agentSourceOptions" button-class="w-full" />
-        </label>
+        <p v-if="agentChecking" role="status" class="text-muted-foreground">
+          {{ $t('nodes.agentChecking') }}
+        </p>
+        <div v-else-if="agentCheckError" class="flex flex-wrap gap-2 items-center">
+          <p role="alert" class="text-destructive break-words">
+            {{ agentCheckError }}
+          </p>
+          <FaButton variant="outline" size="sm" @click="checkAgentUpgrade">
+            {{ $t('common.refresh') }}
+          </FaButton>
+        </div>
+        <template v-else-if="agentUpgradePlan">
+          <div class="flex flex-col gap-1">
+            <span>{{ $t('nodes.agentUpgradeSource') }}</span>
+            <YdSelect v-model="agentUpgradeSource" :options="agentSourceOptions" :disabled="agentSubmitting" button-class="w-full" />
+          </div>
+          <div v-if="agentTarget?.updatable && agentTarget.source" class="space-y-1">
+            <p>{{ $t('nodes.agentUpgradeTarget', { version: agentTarget.version, arch: agentUpgradePlan.arch, source: agentSourceNames[agentTarget.source] }) }}</p>
+            <p class="text-muted-foreground">
+              {{ $t('nodes.agentUpgradeRestart') }}
+            </p>
+          </div>
+          <p v-else role="status" class="text-muted-foreground break-words">
+            {{ agentTarget?.reason || $t('nodes.agentCheckFailed') }}
+          </p>
+        </template>
+        <p v-if="agentSubmitError" role="alert" class="text-destructive break-words">
+          {{ agentSubmitError }}
+        </p>
       </div>
+      <template #footer>
+        <FaButton variant="outline" :disabled="agentSubmitting" @click="agentUpgradeModal = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :disabled="!agentTarget?.updatable || agentSubmitting" :loading="agentSubmitting" @click="submitAgentUpgrade">
+          {{ $t('nodes.agentUpgradeBtn') }}
+        </FaButton>
+      </template>
     </FaModal>
   </div>
 </template>

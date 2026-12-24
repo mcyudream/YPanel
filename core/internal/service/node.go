@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -70,6 +71,16 @@ func (s *NodeService) ByID(id string) (*Node, error) {
 		return nil, errs.New(errs.CodeNotFound, "error.nodeNotFound", "节点不存在")
 	}
 	return &Node{ID: fmt.Sprintf("%d", row.ID), Name: row.Name, BaseURL: row.Addr, Token: row.Token}, nil
+}
+
+// remoteNodeRecord 供面板发起升级及核实该节点的新心跳，不轮询整张节点表。
+func (s *NodeService) remoteNodeRecord(ctx context.Context, id string) (model.Node, error) {
+	var row model.Node
+	err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = errs.New(errs.CodeNotFound, "error.nodeNotFound", "节点不存在")
+	}
+	return row, err
 }
 
 // ListNodes 节点列表（含 local 与远程，实时在线状态）。

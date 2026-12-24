@@ -257,6 +257,7 @@ func diskUsage() []dto.DiskUsage {
 		seen[p.Mountpoint] = true
 		out = append(out, dto.DiskUsage{
 			Mountpoint:   p.Mountpoint,
+			Device:       p.Device,
 			FSType:       p.Fstype,
 			Total:        du.Total,
 			Used:         du.Used,

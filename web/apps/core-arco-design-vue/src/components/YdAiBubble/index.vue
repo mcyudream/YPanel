@@ -1,7 +1,5 @@
 <script setup lang="ts">
-// YdAiBubble：AI 对话气泡（M60.1 参考 YuDream-Admin 去气泡化）——
-// 助手消息透明排版流（Markdown 正文/深度思考折叠/工具块分段渲染/内联交互），
-// 用户消息浅主色气泡（右下小尾巴、无头像）；操作栏 icon+文字 ghost 悬停主色。
+import type { ChatSegment } from '@/api/modules/aiChat'
 import { computed } from 'vue'
 import YdAiCitations from '@/components/YdAiChat/Citations.vue'
 import YdAiMarkdown from '@/components/YdAiChat/Markdown.vue'
@@ -9,29 +7,9 @@ import YdAiProcess from '@/components/YdAiChat/Process.vue'
 import YdAiReasoning from '@/components/YdAiChat/Reasoning.vue'
 import YdAiToolBlock from '@/components/YdAiChat/ToolBlock.vue'
 
-export interface AiBubbleSegment {
-  type: 'text' | 'tool' | 'question'
-  text?: string
-  name?: string
-  args?: string
-  summary?: string
-  outputId?: string
-  output?: string
-  status?: string
-  risk?: string
-  askId?: string
-  done?: boolean
-  answer?: string
-  questions?: Array<{
-    question: string
-    header?: string
-    multiSelect?: boolean
-    options?: Array<{
-      label: string
-      description?: string
-    }>
-  }>
-}
+import { timeline } from '@/components/YdAiChat/toolResults'
+import { useChatCopy } from '@/components/YdAiChat/useChatCopy'
+
 const props = withDefaults(defineProps<{
   role: 'user' | 'assistant'
   content: string
@@ -52,7 +30,7 @@ const props = withDefaults(defineProps<{
     body?: string
   }>
   /** ZCode 式分段序列：文本与工具块按时间序交错（有值时优先于 content/steps 渲染） */
-  segments?: AiBubbleSegment[]
+  segments?: ChatSegment[]
 }>(), {
   pending: false,
   showActions: false,
@@ -64,17 +42,14 @@ const props = withDefaults(defineProps<{
   segments: () => [],
 })
 const emit = defineEmits<{
-  regenerate: [
-  ]
+  regenerate: []
+  inspect: [index: number]
 }>()
-const loading = computed(() => props.pending && !props.content)
-async function copyText() {
-  try {
-    await navigator.clipboard.writeText(props.content)
-  }
-  catch {
-
-  }
+const groups = computed(() => timeline(props.segments))
+const legacyReasoning = computed(() => props.reasoning && !props.segments.some(s => s.type === 'reasoning'))
+const { copy, copied } = useChatCopy()
+function copyText() {
+  return copy(props.content)
 }
 defineExpose({ copyText })
 </script>
@@ -86,44 +61,45 @@ defineExpose({ copyText })
       <div class="text-sm text-foreground leading-relaxed px-4 py-2.5 rounded-[18px] rounded-br-[6px] bg-primary/10 whitespace-pre-wrap break-words [&_p]:my-0">
         {{ content }}
       </div>
-      <button
-        v-if="content && !pending"
-        type="button"
-        class="text-muted-foreground/60 mt-0.5 p-1 rounded opacity-60 cursor-pointer transition-all hover:text-foreground md:opacity-0 md:group-hover:opacity-100"
-        :title="$t('common.copy')"
-        @click="copyText"
-      >
-        <FaIcon name="i-lucide:copy" class="text-xs" />
-      </button>
+      <div class="flex gap-1 items-center">
+        <button
+          v-if="content && !pending"
+          type="button"
+          class="text-muted-foreground/60 mt-0.5 p-1 rounded opacity-60 cursor-pointer transition-all hover:text-foreground md:opacity-0 md:group-hover:opacity-100"
+          :title="$t('common.copy')"
+          @click="copyText"
+        >
+          <FaIcon :name="copied ? 'i-lucide:check' : 'i-lucide:copy'" class="text-xs" />
+        </button>
+        <slot name="actions" />
+      </div>
     </div>
   </div>
 
   <!-- 助手消息：头像 + 透明排版流 -->
   <div v-else class="flex gap-2.5">
-    <div class="text-primary mt-0.5 rounded-[9px] bg-primary/12 flex shrink-0 size-[30px] items-center justify-center">
+    <div class="text-blue-500 mt-0.5 rounded-[9px] bg-blue-500/10 flex shrink-0 size-[30px] items-center justify-center max-md:hidden">
       <FaIcon name="i-ri:sparkling-2-line" class="text-[15px]" />
     </div>
     <div class="flex flex-1 flex-col min-w-0 items-start">
       <!-- 深度思考折叠块 -->
       <YdAiReasoning
-        v-if="reasoning || (pending && !content)"
+        v-if="legacyReasoning"
         class="w-full"
         :reasoning="reasoning"
         :streaming="pending && !content"
       />
       <!-- ZCode 式分段渲染：文本与工具块按时间序交错 -->
-      <div v-if="segments.length" class="flex flex-col gap-2 w-full">
-        <template v-for="(seg, si) in segments" :key="si">
+      <div v-if="segments.length" class="flex flex-col gap-3 min-w-0 w-full">
+        <template v-for="({ segment: seg, start, calls }, si) in groups" :key="start">
           <div
             v-if="seg.type === 'text' && seg.text"
             class="w-full"
           >
-            <YdAiMarkdown :text="seg.text" :streaming="pending" />
+            <YdAiMarkdown :text="seg.text" :streaming="pending && si === groups.length - 1" />
           </div>
-          <YdAiToolBlock
-            v-else-if="seg.type === 'tool'"
-            :seg="{ name: seg.name || '', args: seg.args || '', summary: seg.summary || '', output: seg.output || '', outputId: seg.outputId, status: seg.status || '', risk: seg.risk, askId: seg.askId, done: seg.done }"
-          />
+          <YdAiReasoning v-else-if="seg.type === 'reasoning'" :reasoning="seg.text || ''" :streaming="pending && si === groups.length - 1" />
+          <YdAiToolBlock v-else-if="seg.type === 'tool'" :calls="calls" @inspect="emit('inspect', start + $event)" />
           <div
             v-else-if="seg.type === 'question'"
             class="text-xs px-3 py-2 border border-primary/30 rounded-lg bg-primary/5 w-full"
@@ -177,13 +153,14 @@ defineExpose({ copyText })
         :knowledge="knowledge"
       />
       <!-- 操作栏：icon+文字 ghost，悬停主色；重新生成仅最后一条助手消息 -->
-      <div v-if="showActions && !loading && content" class="text-xs text-muted-foreground mt-1 flex gap-1 items-center">
+      <div v-if="showActions && !pending" class="text-xs text-muted-foreground mt-1 flex gap-1 items-center">
         <button
+          v-if="content"
           type="button"
           class="px-1.5 py-1 rounded-md flex gap-1 cursor-pointer transition-colors items-center hover:text-primary hover:bg-accent/60"
           @click="copyText"
         >
-          <FaIcon name="i-lucide:copy" class="text-xs" /> {{ $t('common.copy') }}
+          <FaIcon :name="copied ? 'i-lucide:check' : 'i-lucide:copy'" class="text-xs" /> {{ $t(copied ? 'common.copied' : 'common.copy') }}
         </button>
         <button
           v-if="canRegenerate"
@@ -193,6 +170,7 @@ defineExpose({ copyText })
         >
           <FaIcon name="i-lucide:refresh-cw" class="text-xs" /> {{ $t('components.ydAiChat.regenerate') }}
         </button>
+        <slot name="actions" />
       </div>
       <!-- 流异常中断提示（M60）：服务端未正常收尾即断开 -->
       <div

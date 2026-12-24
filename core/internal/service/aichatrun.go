@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/shared/dto"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -195,18 +196,22 @@ func newAiMsgBuilder(history []ChatMessage) *aiMsgBuilder {
 func str(m map[string]any, k string) string { v, _ := m[k].(string); return v }
 func (b *aiMsgBuilder) feed(ev map[string]any) {
 	cur := b.cur
-	if v, ok := ev["content"].(string); ok {
-		b.content.WriteString(v)
-		cur.Content = b.content.String()
+	appendPart := func(kind, v string) {
 		n := len(cur.Segments)
-		if n == 0 || cur.Segments[n-1].Type != "text" {
+		if n == 0 || cur.Segments[n-1].Type != kind {
 			b.text.Reset()
-			cur.Segments = append(cur.Segments, ChatSegment{Type: "text"})
+			cur.Segments = append(cur.Segments, ChatSegment{Type: kind})
 		}
 		b.text.WriteString(v)
 		cur.Segments[len(cur.Segments)-1].Text = b.text.String()
 	}
-	if v, ok := ev["reasoning"].(string); ok {
+	if v, ok := ev["content"].(string); ok && v != "" {
+		b.content.WriteString(v)
+		cur.Content = b.content.String()
+		appendPart("text", v)
+	}
+	if v, ok := ev["reasoning"].(string); ok && v != "" {
+		appendPart("reasoning", v)
 		b.reasoning.WriteString(v)
 		cur.Reasoning = b.reasoning.String()
 	}
@@ -214,12 +219,34 @@ func (b *aiMsgBuilder) feed(ev map[string]any) {
 		cur.Steps = append(cur.Steps, ChatStep{Type: "scene", Name: "读取页面数据", Detail: str(v, "page"), Done: true})
 	}
 	if v, ok := ev["step"].(map[string]any); ok && str(v, "type") == "tool" {
-		cur.Segments = append(cur.Segments, ChatSegment{Type: "tool", ID: str(v, "id"), Name: str(v, "name"), Args: str(v, "detail"), Status: "running"})
+		cur.Segments = append(cur.Segments, ChatSegment{Type: "tool", ID: str(v, "id"), Name: str(v, "name"), Args: str(v, "detail"), Status: "running", Risk: str(v, "risk"), Module: str(v, "module"), Source: str(v, "source"), NodeID: str(v, "nodeId"), NodeName: str(v, "nodeName")})
+	}
+	if v, ok := ev["step_progress"].(map[string]any); ok {
+		for i := len(cur.Segments) - 1; i >= 0; i-- {
+			seg := &cur.Segments[i]
+			if seg.Type == "tool" && !seg.Done && seg.ID == str(v, "id") {
+				var p dto.ToolProgress
+				raw, _ := json.Marshal(v["progress"])
+				if json.Unmarshal(raw, &p) == nil && p.Phase != "" {
+					if (seg.Progress == nil || seg.Progress.Phase != p.Phase) && len(seg.Phases) < 12 {
+						seg.Phases = append(seg.Phases, p.Phase)
+					}
+					seg.Progress = &p
+				}
+				break
+			}
+		}
 	}
 	if v, ok := ev["step_result"].(map[string]any); ok {
 		for i := len(cur.Segments) - 1; i >= 0; i-- {
 			seg := &cur.Segments[i]
 			if seg.Type == "tool" && seg.Name == str(v, "name") && (str(v, "id") == "" || seg.ID == str(v, "id")) {
+				if seg.Done {
+					break
+				}
+				duration, _ := v["durationMs"].(float64)
+				seg.DurationMS = int64(duration)
+				seg.View = v["view"]
 				seg.Summary = str(v, "detail")
 				seg.Output = str(v, "output")
 				seg.OutputID = str(v, "outputId")
@@ -246,6 +273,12 @@ func (b *aiMsgBuilder) feed(ev map[string]any) {
 			if seg.AskID == str(v, "id") {
 				seg.Done = true
 				seg.Status = "已拒绝"
+				switch str(v, "reason") {
+				case "timeout":
+					seg.Status = "已超时"
+				case "interrupted":
+					seg.Status = "已中断"
+				}
 				if approved, _ := v["approved"].(bool); approved {
 					seg.Status = "running"
 					seg.Done = false

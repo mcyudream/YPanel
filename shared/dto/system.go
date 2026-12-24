@@ -40,6 +40,7 @@ type MemSummary struct {
 // DiskUsage 单个挂载点用量。
 type DiskUsage struct {
 	Mountpoint   string  `json:"mountpoint"`
+	Device       string  `json:"device,omitempty"` // 文件系统设备身份，用于容量合计时去除重复挂载
 	FSType       string  `json:"fsType"`
 	Total        uint64  `json:"total"`
 	Used         uint64  `json:"used"`

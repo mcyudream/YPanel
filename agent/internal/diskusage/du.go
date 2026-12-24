@@ -38,6 +38,14 @@ type cacheEntry struct {
 // Tree 计算 path 下各直接子项的占用。path 必须是绝对路径（前端只回传本接口给出的路径）；
 // force=true 跳过缓存读取（重算后回写缓存）。
 func Tree(ctx context.Context, path string, force bool) (*dto.DiskUsageTree, error) {
+	return TreeWithProgress(ctx, path, force, nil)
+}
+
+// TreeWithProgress reports actual scan milestones, serialized even with parallel walks.
+func TreeWithProgress(ctx context.Context, path string, force bool, report func(dto.ToolProgress)) (*dto.DiskUsageTree, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) || clean != path || strings.Contains(clean, "..") {
 		return nil, errs.ErrBadRequest
@@ -46,6 +54,9 @@ func Tree(ctx context.Context, path string, force bool) (*dto.DiskUsageTree, err
 	if !force {
 		if c, ok := cache[clean]; ok && time.Since(c.at) < cacheTTL {
 			mu.Unlock()
+			if report != nil {
+				report(dto.ToolProgress{Phase: "cached"})
+			}
 			return c.resp, nil
 		}
 	}
@@ -54,6 +65,9 @@ func Tree(ctx context.Context, path string, force bool) (*dto.DiskUsageTree, err
 	}
 	mu.Unlock()
 
+	if report != nil {
+		report(dto.ToolProgress{Phase: "directory"})
+	}
 	entries, err := os.ReadDir(clean)
 	if err != nil {
 		return nil, errs.Wrapc(errs.CodeFileOpFailed, "read dir: "+err.Error())
@@ -62,6 +76,9 @@ func Tree(ctx context.Context, path string, force bool) (*dto.DiskUsageTree, err
 	dirs := make([]job, 0, len(entries))
 	var loose int64
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if e.Type()&fs.ModeSymlink != 0 {
 			continue // 符号链接不计入（防环、防重复计数）
 		}
@@ -73,14 +90,37 @@ func Tree(ctx context.Context, path string, force bool) (*dto.DiskUsageTree, err
 	}
 
 	out := make([]dto.DiskUsageTreeItem, len(dirs))
+	var progressMu sync.Mutex
+	completed := 0
+	last := time.Now()
+	if report != nil {
+		report(dto.ToolProgress{Phase: "usage", Total: len(dirs)})
+	}
+	finish := func() {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		completed++
+		if ctx.Err() == nil && (completed == len(dirs) || time.Since(last) >= 250*time.Millisecond) {
+			report(dto.ToolProgress{Phase: "usage", Completed: completed, Total: len(dirs)})
+			last = time.Now()
+		}
+	}
 	sem := make(chan struct{}, walkParallel)
 	var wg sync.WaitGroup
+walk:
 	for i, d := range dirs {
+		select {
+		case <-ctx.Done():
+			break walk
+		case sem <- struct{}{}:
+		}
 		wg.Add(1)
 		go func(i int, d job) {
 			defer wg.Done()
-			sem <- struct{}{}
 			defer func() { <-sem }()
+			if report != nil {
+				defer finish()
+			}
 			// 子目录本身是挂载点（如 /proc /sys /run）则不下钻：与所在目录不同设备即独立文件系统
 			if same, serr := sameDevice(d.full, clean); serr == nil && !same {
 				return // Size 保持 0，前端按 size>0 过滤
@@ -91,6 +131,9 @@ func Tree(ctx context.Context, path string, force bool) (*dto.DiskUsageTree, err
 		}(i, d)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err // never cache an interrupted, partially measured tree
+	}
 
 	items := make([]dto.DiskUsageTreeItem, 0, len(out)+1)
 	items = append(items, out...)

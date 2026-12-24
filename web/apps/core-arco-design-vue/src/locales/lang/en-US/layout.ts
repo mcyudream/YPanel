@@ -31,6 +31,7 @@ export default {
     'cert-renew': 'Certificate Renewal',
     'acme-register': 'ACME Account Registration',
     'panel-upgrade': 'Panel Update',
+    'agent-upgrade': 'Node Agent Upgrade',
     'db-backup': 'Database Backup',
     'db-restore': 'Database Restore',
     'db-exec-pull': 'Exec Image Pull',
@@ -59,8 +60,8 @@ export default {
     readHint: 'Click an unread notification to mark it as read',
   },
   hotkeys: {
-    title: 'Keyboard Shortcuts',
-    group: {
+    'title': 'Keyboard Shortcuts',
+    'group': {
       global: 'Global',
       nav: 'Main Navigation',
       tabbar: 'Tabs',

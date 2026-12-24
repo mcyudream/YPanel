@@ -109,6 +109,11 @@ export default {
     const res = await api.get(`api/v1/system/overview?1=1${nodeQ(node)}`)
     return res.data as SystemOverview
   },
+  // 看板显式传 local，和远端节点一样走 NodeScope；单个请求超时不触发全局提示。
+  nodeOverview: async (node: string, signal: AbortSignal) => {
+    const res = await api.get('api/v1/system/overview', { params: { node }, signal, silent: true, timeout: 5000 })
+    return res.data as SystemOverview
+  },
   // M44 首页聚合（面板级计数 + local docker + 到期证书 + 最近通知）
   dashboard: async () => {
     const res = await api.get('api/v1/system/dashboard', { silent: true })

@@ -49,14 +49,16 @@ const UpdateChannelDir = "/opt/ypanel/updates"
 
 // SelfUpdateService 自更新服务（面板本机 + 被管节点 agent 一键更新，任务化走 tasks）。
 type SelfUpdateService struct {
-	nodes      *NodeService
-	tasks      *TaskService
-	currentVer string
+	nodes          *NodeService
+	tasks          *TaskService
+	currentVer     string
+	agentUpgradeMu sync.Mutex
+	agentsUpdating map[string]struct{} // 仅记录本进程仍在执行的节点任务，重启前的旧任务不挡重试
 }
 
 // NewSelfUpdateService 创建（tasks 可 nil——仅在线检查可用）。
 func NewSelfUpdateService(nodes *NodeService, tasks *TaskService, currentVersion string) *SelfUpdateService {
-	return &SelfUpdateService{nodes: nodes, tasks: tasks, currentVer: currentVersion}
+	return &SelfUpdateService{nodes: nodes, tasks: tasks, currentVer: currentVersion, agentsUpdating: make(map[string]struct{})}
 }
 
 func (s *SelfUpdateService) client() (*agentclient.Client, error) {
@@ -149,9 +151,9 @@ func (s *SelfUpdateService) Apply(ctx context.Context, file string) (map[string]
 // 结果 30 秒缓存（互斥复用）：Gitee 匿名 API 限额低，频繁刷新设置页会把两源检查打出限流/超时，
 // 造成「不可达」假象；日志记录不可达的具体原因（HTTP 码/超时），前端 chip 的 hover 提示同源展示。
 var (
-	checkCacheMu      sync.Mutex
-	checkCacheAt      time.Time
-	checkCacheResult  *OnlineCheck
+	checkCacheMu     sync.Mutex
+	checkCacheAt     time.Time
+	checkCacheResult *OnlineCheck
 )
 
 func (s *SelfUpdateService) CheckOnline(ctx context.Context) (*OnlineCheck, error) {
@@ -234,7 +236,7 @@ func (s *SelfUpdateService) UpgradeTask(ctx context.Context, source string) (map
 		return nil, errs.Wrap(errs.ErrBadRequest, err.Error())
 	}
 	upToDate := !release.IsDevVersion(s.currentVer) && release.CompareVersions(s.currentVer, rel.Version) >= 0
-		task, err := s.tasks.StartTask(TaskPanelUpgrade, "面板在线更新 "+rel.Version+"（"+source+"）", "panel",
+	task, err := s.tasks.StartTask(TaskPanelUpgrade, "面板在线更新 "+rel.Version+"（"+source+"）", "panel",
 		time.Duration(updateTimeoutSecs+300)*time.Second,
 		func(ctx context.Context, logf TaskLogf) error {
 			return s.runPanelUpgrade(ctx, logf, &rel, upToDate)

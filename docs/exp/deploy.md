@@ -216,3 +216,19 @@
 - **根因**：旧工作流创建 Release 时传 `target_commitish=main`，没有先同步源码与标签；API 自动在 Gitee 当时的 main 上创建了带注释标签。附件上传使用 `curl | head` 且没有 `pipefail`，管道末端成功掩盖了 curl 的失败。
 - **规避/解决**：发布前先同步源码，核对标签剥离后的提交与源标签一致，再创建 Release；附件必须检查 HTTP 状态、响应结构、资产列表与下载摘要。已有标签指向不同提交时停止覆盖，未完成镜像应明确标记，不能当作有效发行版。不能只比较带注释标签对象的 SHA，也不能只看 Actions job 的 success。
 - **来源**：2026-10-31，v0.9.44 发布；release.yml、GitHub Actions 日志、Gitee `ls-remote` 实测。
+
+### Agent 安装和配对耦合会消耗配对码、误删旧凭据并掩盖真实错误
+
+- **现象**：纯节点安装强制先提供面板地址与 10 分钟有效的配对码；重装前删除 `agent.json`，配对失败后原节点无法续启；任何 `-pair-only` 失败都进入旧版回退，再次请求同一个配对码。凭据写入失败仅记 warning，却仍向安装脚本返回成功。
+- **根因**：安装、凭据交换与服务启动没有分别判断结果；用「文件存在」判断成功时混入旧文件，用「命令失败」判断旧版本时混入真实业务错误。配对 HTTP 未先检查状态，403 JSON 与空 token 也会被接受；原出口探测绕到公共 DNS 地址，与面板的实际路由可能不同。
+- **规避/解决**：独立安装只注册带 `ConditionPathExists` 的服务；`ypagent pair` 在凭据持久化后才配置并启动服务。凭据先做落盘条件检查，再以同目录 0600 临时文件原子替换，失败保留旧凭据。安装即配对用独立临时目录，确认新文件生成后才替换；仅通过帮助中的能力检测选择旧版回退，业务失败不重试。HTTP 状态、业务码、非空 token 分别验证，禁止跟随重定向，设置超时；通配监听按到 core 的路由生成节点地址，显式地址用 `net.JoinHostPort` 支持 IPv6。帮助输出不能展示环境变量中的配对码或 PSK 默认值。验证使用 HTTP 测试服务、隔离目录和 systemctl 替身，不操作实际宿主服务。
+- **来源**：2026-11-15，Agent 独立安装与后续配对（`deploy/quick_start.sh`、`agent/cmd/agent/{main,cli,pair_cli}.go`、`agent/internal/pair/pair.go`）；新增回归在旧逻辑上复现错误，修复后通过。
+
+- **兼容补充**：凭据续启服务通过 `UnsetEnvironment` 清除 `YPANEL_AGENT_TOKEN/YPANEL_CORE_URL/YPANEL_PAIR_CODE`，避免旧单元或 EnvironmentFile 中残留的手工 PSK/一次性配对参数抢占凭据模式。安装时显式清空手工 PSK 环境变量再执行配对；独立手工 PSK 启动仍保持原来的优先级。
+
+### systemd 的 ConditionPathExists 不接受命令行式路径引号
+
+- **现象**：生成 `ConditionPathExists="/绝对路径/agent.json"` 后，`systemd-analyze verify` 打印 `path is not absolute, ignoring`，但进程仍返回 0；服务的待配对保护条件实际被忽略。
+- **根因**：`ConditionPathExists` 把整行当作路径，外层引号会作为路径字符保留；`ExecStart` 则有自己的参数引号、`$` 变量及 `%` specifier 展开规则。只检查验证器退出码也不足以发现被忽略的指令。
+- **规避/解决**：条件路径使用原始绝对路径并将 `%` 转义为 `%%`，不套参数引号；`ExecStart` 逐参数转义引号、反斜杠、`%` 和 `$`，不使用 shell 转义函数。拒绝控制字符；用包含空格、`%`、`$` 的临时路径执行 `systemd-analyze verify`，同时断言没有 `ignoring` 诊断。
+- **来源**：2026-11-15，后配对的自定义数据目录与监听参数持久化（`agent/cmd/agent/pair_cli.go`、`pair_cli_test.go`），系统自带验证器实测。

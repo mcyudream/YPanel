@@ -3,7 +3,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ypanel/core/internal/dbdriver"
 )
@@ -263,7 +262,7 @@ func (s *AIService) aiToolsDBMore(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "create_db_backup", Module: aiModDB, Risk: aiRiskWrite,
-			Desc: "创建数据库实例备份（异步任务：mysqldump/pg_dump/redis·mongo 导出，返回任务 ID，用 get_task 跟踪进度与产物路径）。input JSON：{\"instanceId\":1}",
+			Desc:       "创建数据库实例备份（异步任务：mysqldump/pg_dump/redis·mongo 导出，返回任务 ID，用 get_task 跟踪进度与产物路径）。input JSON：{\"instanceId\":1}",
 			Parameters: schObj(map[string]any{"instanceId": schInt("实例 ID")}, "instanceId"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -281,7 +280,7 @@ func (s *AIService) aiToolsDBMore(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "list_db_backups", Module: aiModDB, Risk: aiRiskRead,
-			Desc: "列出数据库实例的备份文件。input JSON：{\"instanceId\":1}",
+			Desc:       "列出数据库实例的备份文件。input JSON：{\"instanceId\":1}",
 			Parameters: schObj(map[string]any{"instanceId": schInt("实例 ID")}, "instanceId"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -299,7 +298,7 @@ func (s *AIService) aiToolsDBMore(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "reveal_db_credentials", Module: aiModDB, Risk: aiRiskDanger,
-			Desc: "查看数据库实例的连接凭据（含 root 密码；敏感操作会弹窗向用户确认）。用途：复用已有实例部署应用时，获取连接信息填入应用参数。结果中的密码在界面与审计中自动打码；严禁把密码写入记忆或复述给无关上下文。input JSON：{\"instanceId\":1}",
+			Desc:       "查看数据库实例的连接凭据（含 root 密码；敏感操作会弹窗向用户确认）。用途：复用已有实例部署应用时，获取连接信息填入应用参数。结果中的密码在界面与审计中自动打码；严禁把密码写入记忆或复述给无关上下文。input JSON：{\"instanceId\":1}",
 			Parameters: schObj(map[string]any{"instanceId": schInt("实例 ID")}, "instanceId"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -338,7 +337,7 @@ func (s *AIService) aiToolsDBMore(ctx context.Context) []aiToolDef {
 				if err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("恢复任务已创建（任务 #%v），用 get_task 跟踪进度: %s", out["taskId"], p.File), nil
+				return toolOut(map[string]any{"message": "恢复任务已创建，用 get_task 跟踪进度", "taskId": out["taskId"], "file": p.File})
 			},
 		},
 	}

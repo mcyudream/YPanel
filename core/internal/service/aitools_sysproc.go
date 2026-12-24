@@ -3,8 +3,8 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/ypanel/core/internal/agentclient"
@@ -50,18 +50,18 @@ func (s *AIService) aiToolsSystem(ctx context.Context) []aiToolDef {
 				return toolOut(map[string]any{
 					"cpuPercent": ov.CPU.UsagePercent, "cores": ov.CPU.LogicalCount,
 					"memPercent": ov.Memory.UsagePercent, "memUsedGB": float64(ov.Memory.Used) / 1e9,
-					"load1": ov.Load.Load1, "disks": ov.Disks, "gpu": ov.GPU,
+					"collectedAt": ov.CollectedAt, "load1": ov.Load.Load1, "disks": ov.Disks, "gpu": ov.GPU,
 					"rxSpeedBps": ov.Network.RxSpeedBps, "txSpeedBps": ov.Network.TxSpeedBps,
 				})
 			},
 		},
 		{
 			Name: "get_disk_usage", Module: aiModSystem, Risk: aiRiskRead,
-			Desc: "分析磁盘目录占用（usage tree，用于定位大文件/目录）。input JSON：{\"path\":\"/\",\"depth\":2}（path 默认 /，depth 默认 2）",
+			Desc: "分析目标节点目录占用。path 默认 /，total 和 size 为字节，items 为直接子项，collectedAt 为采集时间。可继续对具体子目录下钻。",
 			Parameters: schObj(map[string]any{
-				"path": schStr("起始目录绝对路径"), "depth": schInt("展开层级，默认 2"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
+				"path": schStr("起始目录绝对路径"), "depth": schInt("旧版兼容参数；逐层下钻请指定子目录路径"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
 			}),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Path  string `json:"path"`
 					Depth int    `json:"depth"`
@@ -80,23 +80,41 @@ func (s *AIService) aiToolsSystem(ctx context.Context) []aiToolDef {
 					p.Depth = 4
 				}
 				ctx = withAINode(ctx, p.Node)
-				raw, err := agentGetJSON[json.RawMessage](s, ctx, fmt.Sprintf("/agent/v1/disk/usage?path=%s&depth=%d", p.Path, p.Depth))
+				client, err := s.acFromCtx(ctx)
 				if err != nil {
 					return "", err
 				}
-				return truncText(string(*raw), 8000), nil
+				raw, err := agentclient.GetWithProgress[dto.DiskUsageTree](client, ctx, fmt.Sprintf("/agent/v1/disk/usage?progress=1&path=%s&depth=%d", url.QueryEscape(p.Path), p.Depth), func(progress dto.ToolProgress) {
+					if progress.Phase == "directory" || progress.Phase == "cached" || progress.Phase == "usage" {
+						progress.Detail = ""
+						if progress.Total >= 0 && progress.Completed >= 0 && progress.Completed <= progress.Total {
+							reportToolPhase(ctx, progress)
+						}
+					}
+				})
+				if err != nil {
+					return "", err
+				}
+				return toolOut(raw)
 			},
 		},
 		{
 			Name: "list_nodes", Module: aiModSystem, Risk: aiRiskRead,
-			Desc:       "列出面板纳管的服务器节点（名称/地址/在线状态）。input 传 {}。",
+			Desc:       "列出面板纳管的服务器节点（名称/版本/在线状态）。input 传 {}。",
 			Parameters: schObj(map[string]any{}),
-			Fn: func(_ context.Context, _ string) (string, error) {
+			Fn: func(ctx context.Context, _ string) (string, error) {
+				caller, scoped := rbac.CallerFrom(ctx)
 				rows := s.nodes.ListNodes()
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "filter"})
 				out := make([]map[string]any, 0, len(rows))
 				for _, r := range rows {
+					if scoped && !caller.AllNodes {
+						if _, ok := caller.NodeSet[fmt.Sprint(r["id"])]; !ok {
+							continue
+						}
+					}
 					out = append(out, map[string]any{
-						"id": r["id"], "name": r["name"], "baseURL": r["baseURL"],
+						"id": r["id"], "name": r["name"], "arch": r["arch"],
 						"online": r["online"], "version": r["version"],
 					})
 				}
@@ -117,7 +135,7 @@ func (s *AIService) aiToolsProc(ctx context.Context) []aiToolDef {
 				"sort": schEnum("排序字段", "cpu", "mem"), "order": schEnum("方向", "asc", "desc"),
 				"limit": schInt("条数上限，默认 30"), "search": schStr("进程名/命令行关键词"),
 			}),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Node   string `json:"node"`
 					Sort   string `json:"sort"`
@@ -149,6 +167,7 @@ func (s *AIService) aiToolsProc(ctx context.Context) []aiToolDef {
 				if out != nil {
 					items = *out
 				}
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "filter"})
 				filtered := make([]dto.ProcessItem, 0, len(items))
 				for _, pr := range items {
 					if matchAny(p.Search, pr.Name, pr.Cmdline) {
@@ -162,7 +181,7 @@ func (s *AIService) aiToolsProc(ctx context.Context) []aiToolDef {
 			Name: "list_services", Module: aiModProc, Risk: aiRiskRead,
 			Desc:       "列出 systemd 服务（加载/活动状态）。input 可选 JSON：{\"search\":\"服务名关键词\"}",
 			Parameters: schObj(map[string]any{"search": schStr("服务名关键词"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）")}),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Search string `json:"search"`
 					Node   string `json:"node"`
@@ -179,6 +198,7 @@ func (s *AIService) aiToolsProc(ctx context.Context) []aiToolDef {
 				if out != nil {
 					items = *out
 				}
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "filter"})
 				filtered := make([]dto.ServiceItem, 0, len(items))
 				for _, sv := range items {
 					if matchAny(p.Search, sv.Name, sv.Desc) {
@@ -192,7 +212,7 @@ func (s *AIService) aiToolsProc(ctx context.Context) []aiToolDef {
 			Name: "kill_process", Module: aiModProc, Risk: aiRiskDanger,
 			Desc:       "终止进程（SIGKILL，可能造成服务中断/数据丢失，会先向用户确认）。input JSON：{\"pid\":1234}",
 			Parameters: schObj(map[string]any{"pid": schInt("进程 PID"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）")}, "pid", "node"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Pid  int32  `json:"pid"`
 					Node string `json:"node"`
@@ -222,7 +242,7 @@ func (s *AIService) aiToolsProc(ctx context.Context) []aiToolDef {
 				"name": schStr("服务名（如 nginx）"), "action": schEnum("操作", "start", "stop", "restart"),
 				"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
 			}, "name", "action", "node"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Name   string `json:"name"`
 					Action string `json:"action"`
@@ -254,7 +274,7 @@ func (s *AIService) aiToolsExec(ctx context.Context) []aiToolDef {
 				"command": schStr("要执行的 shell 命令"), "timeoutSecs": schInt("超时秒数，默认 120 上限 300"),
 				"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
 			}, "command"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Command     string `json:"command"`
 					TimeoutSecs int    `json:"timeoutSecs"`
@@ -277,7 +297,7 @@ func (s *AIService) aiToolsExec(ctx context.Context) []aiToolDef {
 			Name: "run_in_workspace", Module: aiModExec, Risk: aiRiskDanger,
 			Desc:       "在 AI 工作空间目录（" + workspaceDir + "）中执行 shell 命令（写临时脚本/代码实验；每次执行都会请求用户确认）。input JSON：{\"command\":\"shell 命令\"}",
 			Parameters: schObj(map[string]any{"command": schStr("shell 命令"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）")}, "command"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Command string `json:"command"`
 					Node    string `json:"node"`

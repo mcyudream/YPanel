@@ -2,6 +2,8 @@
 import { useHtmlDark } from '@/composables/useHtmlDark'
 import { aiHighlight, aiMarkdown } from '@/utils/aiMarkdown'
 
+import { useChatCopy } from './useChatCopy'
+
 const props = defineProps<{
   text: string
   streaming?: boolean
@@ -27,9 +29,7 @@ watch([() => props.text, () => props.streaming, isDark], async () => {
     highlights.value = result
   }
 }, { immediate: true })
-function copy(code: string) {
-  void navigator.clipboard.writeText(code)
-}
+const { copy, copied } = useChatCopy()
 function download(code: string, language: string) {
   const url = URL.createObjectURL(new Blob([code], { type: 'text/plain;charset=utf-8' }))
   const a = document.createElement('a')
@@ -46,8 +46,8 @@ function download(code: string, language: string) {
       <div v-if="block.code !== undefined" class="my-3 border rounded-xl bg-muted/30 min-w-0 overflow-hidden">
         <div class="text-xs text-muted-foreground px-3 py-1 border-b flex gap-2 items-center">
           <span class="font-mono mr-auto">{{ block.language }}</span>
-          <FaButton size="sm" variant="ghost" :title="$t('aiAssistant.copyCode')" @click="copy(block.code)">
-            <FaIcon name="i-lucide:copy" />
+          <FaButton size="sm" variant="ghost" :title="$t('aiAssistant.copyCode')" @click="copy(block.code, i)">
+            <FaIcon :name="copied === i ? 'i-lucide:check' : 'i-lucide:copy'" />
           </FaButton>
           <FaButton size="sm" variant="ghost" :title="$t('aiAssistant.download')" @click="download(block.code, block.language)">
             <FaIcon name="i-lucide:download" />

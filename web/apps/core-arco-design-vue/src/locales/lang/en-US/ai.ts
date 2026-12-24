@@ -122,6 +122,7 @@ export default {
     enabledSuffix: '',
     dangerTools: '{n} dangerous',
     searchPlaceholder: 'Search tools / modules…',
+    viewDescription: 'View full description of {name}',
     noMatch: 'No matching tools',
     toolCount: '{n} tools',
     auditTitle: 'Operation Audit',

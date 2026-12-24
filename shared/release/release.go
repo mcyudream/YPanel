@@ -77,9 +77,20 @@ func FetchLatestReleaseAuto(ctx context.Context) OnlineRelease {
 // Gitee 分支在 API 失败（匿名限流/超时）时回退 latest 页 302 探测（tag 从 Location 提取，
 // 资产 URL 按等价形式拼接），保证国内源检查几乎不误报。
 func FetchLatestRelease(ctx context.Context, source string) OnlineRelease {
-	out := fetchViaAPI(ctx, source)
+	return FetchLatestReleaseForArch(ctx, source, runtime.GOARCH)
+}
+
+// FetchLatestReleaseForArch 为目标节点选包，而不是为调用代码所在的机器选包。
+func FetchLatestReleaseForArch(ctx context.Context, source, arch string) OnlineRelease {
+	return fetchLatestRelease(ctx, source, arch, http.Client{Timeout: 12 * time.Second})
+}
+
+func fetchLatestRelease(ctx context.Context, source, arch string, client http.Client) OnlineRelease {
+	asset := "ypanel-linux-" + arch + ".tar.gz"
+	out := fetchViaAPI(ctx, source, asset, &client)
 	if !out.Reachable && source == "gitee" {
-		if probed := giteeProbeViaRedirect(ctx); probed != nil {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if probed := giteeProbeViaRedirect(ctx, asset, &client); probed != nil {
 			probed.Error = strings.TrimSpace("API: " + out.Error + "；" + probed.Error)
 			return *probed
 		}
@@ -87,14 +98,14 @@ func FetchLatestRelease(ctx context.Context, source string) OnlineRelease {
 	return out
 }
 
-func fetchViaAPI(ctx context.Context, source string) OnlineRelease {
+func fetchViaAPI(ctx context.Context, source, asset string, client *http.Client) OnlineRelease {
 	out := OnlineRelease{Source: source}
 	url := GithubLatestURL
 	if source == "gitee" {
 		url = GiteeLatestURL
 	}
 	if source == "gitlab" {
-		return fetchViaGitlab(ctx)
+		return fetchViaGitlab(ctx, asset, client)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -102,7 +113,6 @@ func fetchViaAPI(ctx context.Context, source string) OnlineRelease {
 		return out
 	}
 	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: 12 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		out.Error = err.Error()
@@ -123,7 +133,6 @@ func fetchViaAPI(ctx context.Context, source string) OnlineRelease {
 	out.Name = pl.Name
 	out.Notes = pl.Body
 	out.Published = pl.Published
-	asset := "ypanel-linux-" + runtime.GOARCH + ".tar.gz"
 	for _, a := range pl.Assets {
 		if a.Name == asset {
 			out.AssetURL = a.BrowserDownloadURL
@@ -154,7 +163,7 @@ type gitlabReleasePayload struct {
 }
 
 // fetchViaGitlab 自建 GitLab 兜底源（匿名可读；资产由 GitHub CI 自动同步）。
-func fetchViaGitlab(ctx context.Context) OnlineRelease {
+func fetchViaGitlab(ctx context.Context, asset string, client *http.Client) OnlineRelease {
 	out := OnlineRelease{Source: "gitlab"}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, GitlabLatestURL, nil)
 	if err != nil {
@@ -162,7 +171,6 @@ func fetchViaGitlab(ctx context.Context) OnlineRelease {
 		return out
 	}
 	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: 12 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		out.Error = err.Error()
@@ -188,7 +196,6 @@ func fetchViaGitlab(ctx context.Context) OnlineRelease {
 	out.Name = gl.Name
 	out.Notes = gl.Description
 	out.Published = gl.ReleasedAt
-	asset := "ypanel-linux-" + runtime.GOARCH + ".tar.gz"
 	for _, a := range gl.Assets.Links {
 		u := a.URL
 		if u != "" && !strings.HasPrefix(u, "http") {
@@ -208,14 +215,11 @@ func fetchViaGitlab(ctx context.Context) OnlineRelease {
 }
 
 // giteeProbeViaRedirect latest 页 302 探测（HTTP 200/302 均取 Location；无 API 限额）。
-func giteeProbeViaRedirect(ctx context.Context) *OnlineRelease {
+func giteeProbeViaRedirect(ctx context.Context, asset string, client *http.Client) *OnlineRelease {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, GiteeLatestPageURL, nil)
 	if err != nil {
 		return nil
 	}
-	client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse // 不跟随，从 Location 拿 tag
-	}}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil
@@ -230,7 +234,6 @@ func giteeProbeViaRedirect(ctx context.Context) *OnlineRelease {
 	if tag == "" {
 		return nil
 	}
-	asset := "ypanel-linux-" + runtime.GOARCH + ".tar.gz"
 	base := GiteeRepoBase + "/releases/download/" + tag + "/"
 	return &OnlineRelease{
 		Source: "gitee", Reachable: true, Version: tag, Name: "YPanel " + tag,

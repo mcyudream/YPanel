@@ -51,6 +51,7 @@ export default {
   monitor: '监控',
   alert: '告警通知',
   monitors: '历史监控',
+  gpuMonitor: 'GPU 监控',
   probe: '探针',
   logcenter: '日志中心',
   // 系统

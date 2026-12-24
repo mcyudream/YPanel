@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tmc/langchaingo/llms"
@@ -307,8 +308,9 @@ func buildLLM(p *model.AIProvider, settings ...AIChatSettings) (llms.Model, erro
 
 // Responses 适配复用项目 llms.Model 接口，保留完整 output Items 供工具轮次原样回传。
 type aiResponsesModel struct {
-	provider model.AIProvider
-	http     *aiHTTPDoer
+	provider        model.AIProvider
+	http            *aiHTTPDoer
+	summaryRejected atomic.Bool
 }
 
 func (m *aiResponsesModel) Call(ctx context.Context, prompt string, opts ...llms.CallOption) (string, error) {
@@ -379,11 +381,12 @@ func responsesInput(messages []llms.MessageContent) ([]any, string, error) {
 }
 
 type aiResponseItem struct {
-	Type      string `json:"type"`
-	Status    string `json:"status"`
-	CallID    string `json:"call_id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
+	Summary   []responseSummaryPart `json:"summary"`
+	Type      string                `json:"type"`
+	Status    string                `json:"status"`
+	CallID    string                `json:"call_id"`
+	Name      string                `json:"name"`
+	Arguments string                `json:"arguments"`
 	Content   []struct {
 		Type    string `json:"type"`
 		Text    string `json:"text"`
@@ -477,6 +480,7 @@ func responseChoice(result aiResponseResult) (*llms.ContentResponse, error) {
 
 func readResponsesStream(ctx context.Context, r io.Reader, cfg llms.CallOptions) (*llms.ContentResponse, error) {
 	var streamed strings.Builder
+	display := newResponseDisplay(ctx, cfg)
 	var result *llms.ContentResponse
 	var terminalErr error
 	doneItems := make(map[int]json.RawMessage)
@@ -485,20 +489,27 @@ func readResponsesStream(ctx context.Context, r io.Reader, cfg llms.CallOptions)
 			return true, io.ErrUnexpectedEOF
 		}
 		var ev struct {
-			Type     string           `json:"type"`
-			Delta    json.RawMessage  `json:"delta"`
-			Message  string           `json:"message"`
-			Code     string           `json:"code"`
-			Error    *aiProviderError `json:"error"`
-			Response aiResponseResult `json:"response"`
-			Item     json.RawMessage  `json:"item"`
-			Index    *int             `json:"output_index"`
+			Type         string              `json:"type"`
+			Delta        json.RawMessage     `json:"delta"`
+			Message      string              `json:"message"`
+			Code         string              `json:"code"`
+			Error        *aiProviderError    `json:"error"`
+			Response     aiResponseResult    `json:"response"`
+			Item         json.RawMessage     `json:"item"`
+			Index        *int                `json:"output_index"`
+			SummaryIndex int                 `json:"summary_index"`
+			Text         string              `json:"text"`
+			Part         responseSummaryPart `json:"part"`
 		}
 		if err := json.Unmarshal(raw, &ev); err != nil {
 			return false, fmt.Errorf("Responses 事件无法解析：%w", err)
 		}
 		if ev.Type == "" {
 			ev.Type = event
+		}
+		index := 0
+		if ev.Index != nil {
+			index = *ev.Index
 		}
 		switch ev.Type {
 		case "response.output_text.delta", "response.refusal.delta", "response.reasoning_summary_text.delta":
@@ -507,13 +518,23 @@ func readResponsesStream(ctx context.Context, r io.Reader, cfg llms.CallOptions)
 				return false, fmt.Errorf("Responses 文本增量无效：%w", err)
 			}
 			if ev.Type == "response.reasoning_summary_text.delta" {
-				return false, emitAIChunk(ctx, cfg, delta, "")
+				return false, display.summary(index, ev.SummaryIndex, delta, true)
 			}
 			streamed.WriteString(delta)
 			return false, emitAIChunk(ctx, cfg, "", delta)
+		case "response.reasoning_summary_text.done":
+			return false, display.summary(index, ev.SummaryIndex, ev.Text, false)
+		case "response.reasoning_summary_part.done":
+			if ev.Part.Type == "summary_text" {
+				return false, display.summary(index, ev.SummaryIndex, ev.Part.Text, false)
+			}
 		case "response.output_item.done":
 			if ev.Index != nil && *ev.Index >= 0 && len(ev.Item) > 0 {
 				doneItems[*ev.Index] = ev.Item
+			}
+			var item aiResponseItem
+			if json.Unmarshal(ev.Item, &item) == nil {
+				return false, display.item(index, item)
 			}
 		case "response.completed", "response.incomplete", "response.failed":
 			status := strings.TrimPrefix(ev.Type, "response.")
@@ -538,10 +559,8 @@ func readResponsesStream(ctx context.Context, r io.Reader, cfg llms.CallOptions)
 			}
 			result, terminalErr = responseChoice(ev.Response)
 			if result != nil {
-				if suffix, matches := strings.CutPrefix(result.Choices[0].Content, streamed.String()); matches {
-					if err := emitAIChunk(ctx, cfg, "", suffix); err != nil {
-						return true, err
-					}
+				if err := display.complete(ev.Response, streamed.String()); err != nil {
+					return true, err
 				}
 			}
 			return true, nil
@@ -570,6 +589,10 @@ func (m *aiResponsesModel) GenerateContent(ctx context.Context, messages []llms.
 	}
 	stream := cfg.StreamingFunc != nil || cfg.StreamingReasoningFunc != nil
 	payload := map[string]any{"model": m.provider.Model, "input": input, "store": false, "stream": stream, "include": []string{"reasoning.encrypted_content"}}
+	summary := modelCapabilities(&m.provider).ReasoningSummary
+	if cfg.StreamingReasoningFunc != nil && !m.summaryRejected.Load() && (summary == nil || *summary) {
+		payload["reasoning"] = map[string]string{"summary": "auto"}
+	}
 	if instructions != "" {
 		payload["instructions"] = instructions
 	}
@@ -590,7 +613,13 @@ func (m *aiResponsesModel) GenerateContent(ctx context.Context, messages []llms.
 		payload["tools"] = tools
 	}
 	endpoint := strings.TrimSuffix(aiEndpoint(&m.provider), "/responses") + "/responses"
-	resp, err := m.http.postModel(ctx, endpoint, payload, stream, map[string]string{"Authorization": "Bearer " + m.provider.APIKey})
+	headers := map[string]string{"Authorization": "Bearer " + m.provider.APIKey}
+	resp, err := m.http.postModel(ctx, endpoint, payload, stream, headers)
+	if _, rejected := err.(aiSummaryRejected); rejected && payload["reasoning"] != nil && summary == nil {
+		m.summaryRejected.Store(true)
+		delete(payload, "reasoning")
+		resp, err = m.http.postModel(ctx, endpoint, payload, stream, headers)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -604,7 +633,7 @@ func (m *aiResponsesModel) GenerateContent(ctx context.Context, messages []llms.
 	}
 	out, err := responseChoice(result)
 	if out != nil {
-		if emitErr := emitAIChunk(ctx, cfg, "", out.Choices[0].Content); emitErr != nil {
+		if emitErr := newResponseDisplay(ctx, cfg).complete(result, ""); emitErr != nil {
 			return nil, emitErr
 		}
 	}

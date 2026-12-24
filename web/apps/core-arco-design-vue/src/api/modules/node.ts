@@ -13,6 +13,19 @@ export interface NodeItem {
   lastSeenAt?: string
 }
 
+export type AgentUpgradeChannel = 'github' | 'gitee' | 'gitlab'
+
+export interface AgentUpgradePlan {
+  nodeId: string
+  agentVersion: string
+  arch: string
+  latest?: string
+  source?: AgentUpgradeChannel
+  updatable: boolean
+  reason?: string
+  sources: { source: AgentUpgradeChannel, version?: string, updatable: boolean, reason?: string }[]
+}
+
 /**
  * 节点身份显示名（全站唯一口径）：name（配对唯一名）优先，缺失回落 id。
  * 禁止用 hostname 作身份 label——hostname 可重复（多台机器常同名），见 docs/exp/frontend.md。
@@ -25,8 +38,8 @@ export function nodeDisplayName(n?: Pick<NodeItem, 'id' | 'name'> | null): strin
 }
 
 export default {
-  list: async () => {
-    const res = await api.get('api/v1/nodes', { silent: true })
+  list: async (options?: { signal?: AbortSignal, timeout?: number }) => {
+    const res = await api.get('api/v1/nodes', { silent: true, ...options })
     return res.data as NodeItem[]
   },
   pairingCode: async () => {
@@ -34,9 +47,13 @@ export default {
     return res.data as { code: string, expireIn: number }
   },
   remove: (id: string) => api.delete(`api/v1/nodes/${id}`),
-  // M54 节点 agent 更新：一键更新（任务化，返回 taskId）
-  upgradeAgent: async (id: string, source: '' | 'github' | 'gitee' | 'gitlab' = '') => {
-    const res = await api.post(`api/v1/nodes/${id}/upgrade-agent`, { source }, { timeout: 600000 })
+  checkAgentUpdate: async (id: string, signal?: AbortSignal) => {
+    const res = await api.get('api/v1/nodes/agent-update/check', { params: { node: id }, signal, silent: true, timeout: 25000 })
+    return res.data as AgentUpgradePlan
+  },
+  // 只等待任务入队，实际下载、安装和验证由任务中心跟踪。
+  upgradeAgent: async (id: string, source: '' | AgentUpgradeChannel = '') => {
+    const res = await api.post(`api/v1/nodes/${encodeURIComponent(id)}/upgrade-agent`, { source }, { silent: true, timeout: 15000 })
     return res.data as { taskId: number }
   },
 }
@@ -51,13 +68,4 @@ export interface NodeAsset {
 
 export const nodeAssetApi = {
   update: (id: number | string, data: NodeAsset) => api.put(`api/v1/nodes/${id}/asset`, data),
-  // M54 节点 agent 更新：检查 + 一键更新（任务化，返回 taskId）
-  checkAgentUpdate: async (nodeId: string) => {
-    const res = await api.get(`api/v1/nodes/agent-update/check?node=${encodeURIComponent(nodeId)}`, { silent: true })
-    return res.data as { nodeId: string, agentVersion: string, latest?: string, updatable: boolean, reason?: string }
-  },
-  upgradeAgent: async (id: string, source: '' | 'github' | 'gitee' | 'gitlab' = '') => {
-    const res = await api.post(`api/v1/nodes/${id}/upgrade-agent`, { source }, { timeout: 600000 })
-    return res.data as { taskId: number }
-  },
 }

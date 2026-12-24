@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
 )
 
@@ -45,6 +46,11 @@ func (c *Client) NewRequest(ctx context.Context, method, path string, body io.Re
 
 // DoJSON 发起 JSON 请求并解包 dto.Resp[T]。
 func DoJSON[Req any, Resp any](c *Client, ctx context.Context, method, path string, body *Req) (*Resp, error) {
+	return DoWithProgress[Req, Resp](c, ctx, method, path, body, nil)
+}
+
+// DoWithProgress accepts NDJSON progress followed by one normal business envelope.
+func DoWithProgress[Req any, Resp any](c *Client, ctx context.Context, method, path string, body *Req, report func(dto.ToolProgress)) (*Resp, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -60,16 +66,21 @@ func DoJSON[Req any, Resp any](c *Client, ctx context.Context, method, path stri
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return doResp[Resp](c, req)
+	return readAgentResponse[Resp](c, req, report)
 }
 
 // GetJSON GET 快捷方式。
 func GetJSON[Resp any](c *Client, ctx context.Context, path string) (*Resp, error) {
+	return GetWithProgress[Resp](c, ctx, path, nil)
+}
+
+// GetWithProgress also accepts the one-envelope response of older agents.
+func GetWithProgress[Resp any](c *Client, ctx context.Context, path string, report func(dto.ToolProgress)) (*Resp, error) {
 	req, err := c.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, errs.Wrap(errs.ErrAgentUnreach, err.Error())
 	}
-	return doResp[Resp](c, req)
+	return readAgentResponse[Resp](c, req, report)
 }
 
 // DoStreamLines 发送 JSON body 并逐行读取 NDJSON 流式响应（chunked；每行即一条事件，不走业务信封）。
@@ -114,7 +125,10 @@ func (c *Client) DoStreamLines(ctx context.Context, method, path string, body an
 }
 
 func doResp[Resp any](c *Client, req *http.Request) (*Resp, error) {
+	return readAgentResponse[Resp](c, req, nil)
+}
 
+func readAgentResponse[Resp any](c *Client, req *http.Request, report func(dto.ToolProgress)) (*Resp, error) {
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, errs.Wrap(errs.ErrAgentUnreach, err.Error())
@@ -128,21 +142,34 @@ func doResp[Resp any](c *Client, req *http.Request) (*Resp, error) {
 		return nil, errs.Wrap(errs.ErrAgentUnreach, fmt.Sprintf("agent HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(head))))
 	}
 	// 先解信封再解 data：agent 返回业务错误时 data 可能为空对象/空值，直接解目标类型会失败
-	var env struct {
-		Code    int             `json:"code"`
-		Message string          `json:"message"`
-		Data    json.RawMessage `json:"data"`
+	type envelope struct {
+		Progress *dto.ToolProgress `json:"progress"`
+		Code     *int              `json:"code"`
+		Message  string            `json:"message"`
+		Data     json.RawMessage   `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
-		return nil, errs.Wrap(errs.ErrAgentUnreach, "agent 响应解析失败: "+err.Error())
+	var env envelope
+	decoder := json.NewDecoder(resp.Body)
+	for {
+		env = envelope{}
+		if err := decoder.Decode(&env); err != nil {
+			return nil, errs.Wrap(errs.ErrAgentUnreach, "agent 响应解析失败: "+err.Error())
+		}
+		if env.Progress == nil || report == nil || env.Code != nil {
+			break
+		}
+		report(*env.Progress)
 	}
-	if env.Code != 0 {
+	if env.Code != nil && *env.Code != 0 {
 		// agent 侧鉴权失败（2001/2002）不能透传：会与面板会话语义混淆——
 		// 前端/调用方按 2002 处理会误伤面板登录态。统一归为 agent 认证错误。
-		if env.Code == errs.CodeUnauthorized || env.Code == errs.CodeForbidden {
+		if *env.Code == errs.CodeUnauthorized || *env.Code == errs.CodeForbidden {
 			return nil, errs.New(errs.CodeAgentUnreach, "error.agentAuthFailed", "节点 agent 认证失败（token 不匹配），请重新配对该节点")
 		}
-		return nil, &errs.Error{Code: env.Code, Message: env.Message}
+		return nil, &errs.Error{Code: *env.Code, Message: env.Message}
+	}
+	if report != nil && (env.Code == nil || len(env.Data) == 0 || string(env.Data) == "null") {
+		return nil, errs.Wrap(errs.ErrAgentUnreach, "agent 缺少最终结果")
 	}
 	var out Resp
 	if len(env.Data) > 0 && string(env.Data) != "null" {

@@ -134,10 +134,27 @@ func (s *AIService) aiToolsStore(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "list_installed_apps", Module: aiModStore, Risk: aiRiskRead,
-			Desc:       "列出已安装的应用（状态/端口/版本/安装参数摘要/可升级）。input 传 {}。",
-			Parameters: schObj(map[string]any{}),
-			Fn: func(_ context.Context, _ string) (string, error) {
-				out, err := s.store.InstalledDetailed(ctx, "")
+			Desc: "列出可访问节点的已安装应用（状态/端口/版本/安装参数摘要/可升级），node 可限定目标节点。metadataOnly=true 时只读指定节点（默认 local）的名称、图标和安装版本，不查询 agent 或安装参数。",
+			Parameters: schObj(map[string]any{
+				"metadataOnly": schBool("仅返回轻量安装元数据，不查询运行状态"),
+				"node":         schStr("目标节点 ID，可选；轻量模式默认 local"),
+			}),
+			Fn: func(ctx context.Context, input string) (string, error) {
+				p, err := parseToolArgs[struct {
+					MetadataOnly bool   `json:"metadataOnly"`
+					Node         string `json:"node"`
+				}](input)
+				if err != nil {
+					return "", err
+				}
+				if p.MetadataOnly {
+					out, err := s.store.InstalledMetadata(ctx, p.Node)
+					if err != nil {
+						return "", err
+					}
+					return toolOut(map[string]any{"total": len(out), "items": out})
+				}
+				out, err := s.store.installedDetailed(ctx, "", p.Node)
 				if err != nil {
 					return "", err
 				}

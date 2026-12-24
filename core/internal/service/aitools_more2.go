@@ -411,7 +411,7 @@ func (s *AIService) aiToolsStoreExtra(ctx context.Context) []aiToolDef {
 		{
 			Name: "app_action", Module: aiModStore, Risk: aiRiskDanger,
 			Desc: "对已安装应用执行 start/stop/restart/rebuild（rebuild 会重建容器，会先向用户确认）。input JSON：{\"project\":\"app-blog\",\"action\":\"start|stop|restart|rebuild\"}",
-			Parameters: schObj(map[string]any{
+			Parameters: schObj(map[string]any{"node": schStr("目标节点 ID，默认 local"),
 				"project": schStr("应用项目名（app- 开头）"), "action": schEnum("操作", "start", "stop", "restart", "rebuild"),
 			}, "project", "action"),
 			Fn: func(_ context.Context, input string) (string, error) {

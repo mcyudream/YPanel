@@ -705,6 +705,7 @@ func sceneAIModules(path string) []string {
 
 // aiToolDef 单个工具声明：模块归属 + 风险分级 + JSON Schema 入参。
 type aiToolDef struct {
+	Source     string
 	Name       string
 	Desc       string
 	Module     string
@@ -730,6 +731,10 @@ func unwrapArgs(input string) string {
 	var probe map[string]json.RawMessage
 	if json.Unmarshal([]byte(s), &probe) == nil {
 		if inner, ok := probe["input"]; ok && len(probe) == 1 {
+			var wrapped string
+			if json.Unmarshal(inner, &wrapped) == nil && json.Valid([]byte(wrapped)) {
+				return wrapped
+			}
 			return string(inner)
 		}
 	}
@@ -897,6 +902,15 @@ func (s *AIService) agentText(ctx context.Context, path string) (string, error) 
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 192<<10))
 	if err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		var e struct {
+			Code    int
+			Message string
+		}
+		if json.Unmarshal(b, &e) == nil && e.Code != 0 {
+			return "", fmt.Errorf("agent: %s", e.Message)
+		}
 	}
 	out := strings.TrimSpace(string(b))
 	if out == "" {
@@ -1074,9 +1088,9 @@ func (s *AIService) aiToolsAll(ctx context.Context) []aiToolDef {
 	defs = append(defs, s.aiToolsPanelAI(ctx)...)
 	for i := range defs {
 		fn := defs[i].Fn
-		module, risk := defs[i].Module, defs[i].Risk
+		def := defs[i]
 		defs[i].Fn = func(c context.Context, args string) (string, error) {
-			if err := rbac.CheckTool(c, module, risk, args); err != nil {
+			if err := checkChatTool(c, def, args); err != nil {
 				return "", err
 			}
 			return fn(c, args)

@@ -31,6 +31,7 @@ export default {
     'cert-renew': '证书续签',
     'acme-register': 'ACME 账户注册',
     'panel-upgrade': '面板更新',
+    'agent-upgrade': '节点升级',
     'db-backup': '数据库备份',
     'db-restore': '数据库恢复',
     'db-exec-pull': '执行镜像预拉取',
@@ -59,8 +60,8 @@ export default {
     readHint: '点击未读通知即标记已读',
   },
   hotkeys: {
-    title: '快捷键',
-    group: {
+    'title': '快捷键',
+    'group': {
       global: '全局',
       nav: '主导航',
       tabbar: '标签栏',

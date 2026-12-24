@@ -19,7 +19,7 @@ func (s *AIService) aiToolsSrcBuild(ctx context.Context) []aiToolDef {
 				"gitUrl": schStr("git 仓库地址（https/ssh）"), "branch": schStr("分支，空=默认分支"),
 				"credentialId": schInt("凭据库凭据 ID，0=按仓库 host 自动匹配"),
 			}, "gitUrl"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[dto.Src2ComposePreviewReq](input)
 				if err != nil {
 					return "", err
@@ -29,6 +29,14 @@ func (s *AIService) aiToolsSrcBuild(ctx context.Context) []aiToolDef {
 				}
 				var logs []string
 				resp, suggestions, err := s.src2.PreviewStream(ctx, p, func(text string) {
+					switch {
+					case strings.HasPrefix(text, "开始克隆"):
+						reportToolPhase(ctx, dto.ToolProgress{Phase: "clone"})
+					case strings.HasPrefix(text, "克隆中"):
+						reportToolPhase(ctx, dto.ToolProgress{Phase: "clone", Detail: text})
+					case strings.HasPrefix(text, "扫描语言标记"):
+						reportToolPhase(ctx, dto.ToolProgress{Phase: "build"})
+					}
 					if len(logs) < 40 {
 						logs = append(logs, text)
 					}
@@ -56,7 +64,7 @@ func (s *AIService) aiToolsSrcBuild(ctx context.Context) []aiToolDef {
 					"buildCmd": schStr("node-build 构建命令"), "distDir": schStr("node-build 产物目录"),
 				})),
 			}, "name", "gitUrl", "services"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[dto.Src2ComposeBuildReq](input)
 				if err != nil {
 					return "", err

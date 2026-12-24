@@ -24,7 +24,7 @@ export default {
   // 路由表（YPanel 固定使用 frontend 模式，此存根仅为类型完备）
   routeList: async () => ({ code: 0, message: 'ok', data: [] }),
 
-  // 登录：字段映射为 fa 账号 store 期望的 {token, account, avatar}
+  // 登录：兼容 fa 账号字段，同时保留已认证的用户 ID。
   login: async (data: {
     account: string
     password: string
@@ -40,6 +40,7 @@ export default {
       ...res,
       data: {
         token: res.data.token,
+        userId: res.data.user.id,
         account: res.data.user.username,
         avatar: '',
         role: res.data.user.role,
@@ -54,6 +55,7 @@ export default {
       ...res,
       data: {
         permissions: res.data.permissions ?? [],
+        userId: res.data.id,
       },
     }
   },

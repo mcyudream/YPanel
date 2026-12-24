@@ -113,8 +113,8 @@ export interface ComposeAutoUpdateConfig extends ComposeAutoUpdateSettings {
 }
 
 export default {
-  list: async () => {
-    const res = await napi.get('api/v1/compose/projects', { silent: true })
+  list: async (options?: { signal?: AbortSignal }) => {
+    const res = await napi.get('api/v1/compose/projects', { ...options, silent: true })
     return res.data as ComposeProject[]
   },
   config: async (name: string, dir?: string) => {

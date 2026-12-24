@@ -169,8 +169,25 @@ func (a *StoreAPI) Icon(c *gin.Context) {
 	c.Data(200, ct, data)
 }
 
-// Installed GET /api/v1/store/installed（详情聚合：状态/端口/图标/可升级/参数）
+// Installed GET /api/v1/store/installed（默认详情聚合；view=metadata 仅取指定节点的卡片元数据）
 func (a *StoreAPI) Installed(c *gin.Context) {
+	if c.Query("view") == "metadata" {
+		nodeID := c.Query("node")
+		if alias := c.Query("nodeId"); alias != "" {
+			if nodeID != "" && nodeID != alias {
+				respErr(c, errBadRequest("节点参数 node 与 nodeId 不一致"))
+				return
+			}
+			nodeID = alias
+		}
+		out, err := a.Store.InstalledMetadata(c.Request.Context(), nodeID)
+		if err != nil {
+			respErr(c, err)
+			return
+		}
+		respOK(c, out)
+		return
+	}
 	out, err := a.Store.InstalledDetailed(c.Request.Context(), c.Request.Host)
 	if err != nil {
 		respErr(c, err)

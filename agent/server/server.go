@@ -215,7 +215,7 @@ func bearerToken(r *http.Request) string {
 // ---- 响应辅助 ----
 
 func writeOK[T any](w http.ResponseWriter, data T) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	setJSONContentType(w)
 	_ = json.NewEncoder(w).Encode(errs.RespOK(data))
 }
 
@@ -224,15 +224,20 @@ func writeOKEmpty(w http.ResponseWriter) {
 }
 
 func writeErr(w http.ResponseWriter, err error) {
+	setJSONContentType(w)
 	var be *errs.Error
 	if errors.As(err, &be) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(errs.RespErr(be))
 		return
 	}
 	slog.Error("agent internal error", "err", err)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(errs.RespErr(errs.ErrInternal))
+}
+
+func setJSONContentType(w http.ResponseWriter) {
+	if w.Header().Get("Content-Type") != "application/x-ndjson" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	}
 }
 
 func slogWarn(msg string, err error) {

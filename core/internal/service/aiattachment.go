@@ -29,12 +29,13 @@ const aiAttachmentLimit = 20 << 20
 const aiExtractedTextLimit = 4 << 20
 
 type AIModelCapabilities struct {
-	Vision          bool   `json:"vision"`
-	Tools           *bool  `json:"tools,omitempty"`
-	ContextLimit    int    `json:"contextLimit"`
-	MaxOutputTokens int    `json:"maxOutputTokens"`
-	Temperature     bool   `json:"temperature"`
-	MaxTokensField  string `json:"maxTokensField,omitempty"`
+	Vision           bool   `json:"vision"`
+	Tools            *bool  `json:"tools,omitempty"`
+	ContextLimit     int    `json:"contextLimit"`
+	MaxOutputTokens  int    `json:"maxOutputTokens"`
+	Temperature      bool   `json:"temperature"`
+	MaxTokensField   string `json:"maxTokensField,omitempty"`
+	ReasoningSummary *bool  `json:"reasoningSummary,omitempty"` // Responses chat only, false disables the request
 }
 
 func modelCapabilities(p *model.AIProvider) AIModelCapabilities {

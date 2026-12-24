@@ -107,6 +107,7 @@ export default {
     deleteTitle: '删除容器 - {name}',
   },
   apps: {
+    metadataFailed: '应用名称与图标加载失败：{msg}',
     noDockerMsg: '未检测到可用的 Docker 环境（/var/run/docker.sock），应用管理不可用',
     showUndeployed: '显示未部署项目',
     cardHint: '点击卡片进详情；「子容器」弹窗内可对各服务做电源操作/日志/终端',
@@ -446,7 +447,7 @@ export default {
   },
   src: {
     title: '从源码创建应用',
-    gitUrlLabel: "Git 仓库地址（https:// 或 git{'@'}…，克隆到服务器执行）",
+    gitUrlLabel: 'Git 仓库地址（https:// 或 git{\'@\'}…，克隆到服务器执行）',
     branchLabel: '分支（空 = 默认）',
     credLabel: '私有仓库凭据',
     credLib: '凭据库（{n}）',

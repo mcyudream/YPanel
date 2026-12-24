@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { GPUSnapshot } from '@/api/modules/system'
+import { FaCard } from '@fantastic-admin/components'
 import { fmtBytes } from '@/utils/format'
 
 defineProps<{
   snapshot?: GPUSnapshot
+  embedded?: boolean
 }>()
 
 function metric(value: number | undefined, unit: string) {
@@ -16,16 +18,16 @@ function memory(value: number | undefined) {
 </script>
 
 <template>
-  <FaCard v-if="snapshot?.devices.length">
+  <component :is="embedded ? 'div' : FaCard" v-if="snapshot?.devices.length">
     <div class="mb-3 flex flex-wrap gap-2 items-baseline justify-between">
-      <h2 class="text-sm font-medium flex gap-2 items-center">
+      <h2 v-if="!embedded" class="text-sm font-medium flex gap-2 items-center">
         <FaIcon name="i-lucide:cpu" />{{ $t('overview.gpu.title') }}
       </h2>
       <time :datetime="snapshot.collectedAt" class="text-xs text-muted-foreground">
         {{ $t('overview.gpu.sampledAt', { time: new Date(snapshot.collectedAt).toLocaleTimeString() }) }}
       </time>
     </div>
-    <ul class="gap-3 grid sm:grid-cols-2 xl:grid-cols-3">
+    <ul class="gap-3 grid" :class="embedded ? 'embedded-gpu-grid' : 'sm:grid-cols-2 xl:grid-cols-3'">
       <li v-for="gpu in snapshot.devices" :key="gpu.pciAddress" class="p-3 border rounded-lg min-w-0">
         <div class="text-sm font-medium break-words">
           {{ gpu.name }}
@@ -69,5 +71,11 @@ function memory(value: number | undefined) {
         </dl>
       </li>
     </ul>
-  </FaCard>
+  </component>
 </template>
+
+<style scoped>
+.embedded-gpu-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+</style>

@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
 )
 
@@ -25,25 +26,17 @@ func (s *AIService) aiQueryDatabase(ctx context.Context, instanceID uint, databa
 	if err != nil {
 		return "", err
 	}
-	// 结果紧凑化为 AI 可读文本（列名 + 行，上限 40 行）
-	var b strings.Builder
-	b.WriteString("列: " + strings.Join(res.Columns, " | ") + "\n")
-	limit := len(res.Rows)
-	if limit > 40 {
-		limit = 40
-	}
-	for i := 0; i < limit; i++ {
-		cells := make([]string, 0, len(res.Rows[i]))
-		for _, c := range res.Rows[i] {
-			cells = append(cells, fmt.Sprintf("%v", c))
+	reportToolPhase(ctx, dto.ToolProgress{Phase: "rows"})
+	// Keep column boundaries even when a value contains pipes or newlines.
+	rows := res.Rows[:min(len(res.Rows), 40)]
+	for _, row := range rows {
+		for i, name := range res.Columns {
+			if i < len(row) && sensitiveKey(name) {
+				row[i] = "******"
+			}
 		}
-		b.WriteString("行: " + strings.Join(cells, " | ") + "\n")
 	}
-	if len(res.Rows) > 40 {
-		b.WriteString(fmt.Sprintf("（仅显示前 40 行，共 %d 行）\n", len(res.Rows)))
-	}
-	b.WriteString("耗时: " + res.Elapsed)
-	return b.String(), nil
+	return toolOut(map[string]any{"columns": res.Columns, "rows": rows, "total": len(res.Rows), "elapsed": res.Elapsed})
 }
 
 // listDatabaseInstances 供 AI 选择实例。

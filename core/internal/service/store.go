@@ -2019,8 +2019,21 @@ type StoreAdminUI struct {
 
 // InstalledDetailed 已安装详情聚合（含 compose 运行状态、应用元数据与安装参数）。
 func (s *StoreService) InstalledDetailed(ctx context.Context, reqHost string) ([]StoreInstallInfo, error) {
+	return s.installedDetailed(ctx, reqHost, "")
+}
+
+func (s *StoreService) installedDetailed(ctx context.Context, reqHost, target string) ([]StoreInstallInfo, error) {
 	installs := s.Installed()
 	installs = ownerFilterInstalls(ctx, installs)
+	if target != "" {
+		filtered := installs[:0]
+		for _, install := range installs {
+			if normalizeNodeID(install.NodeID) == target {
+				filtered = append(filtered, install)
+			}
+		}
+		installs = filtered
+	}
 	if len(installs) == 0 {
 		return []StoreInstallInfo{}, nil
 	}

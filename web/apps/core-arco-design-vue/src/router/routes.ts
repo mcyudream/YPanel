@@ -25,21 +25,22 @@ import {
   ContainerSettings,
   ContainerVolumes,
 } from './modules/container'
-import { ContainerMiddleware } from './modules/middleware'
 import ContainerAppRoutes from './modules/container-app'
 import ContainerDetailRoutes from './modules/container-detail'
 import CronRoutes from './modules/cron'
 import DatabaseRoutes from './modules/database'
 import DbAdminRoutes from './modules/dbadmin'
-import DnsRoutes from './modules/dns'
 import DiskGuardRoutes from './modules/diskguard'
+import DnsRoutes from './modules/dns'
 import DockerRoutes from './modules/docker'
 import FileRoutes from './modules/file'
 import FirewallRoutes from './modules/firewall'
 import FtpRoutes from './modules/ftp'
+import GpuMonitorRoutes from './modules/gpu-monitor'
 import HostsRoutes from './modules/hosts'
 import LogCenterRoutes from './modules/logcenter'
 import ManageRoutes from './modules/manage'
+import { ContainerMiddleware } from './modules/middleware'
 import MonitorsRoutes from './modules/monitors'
 import NatRoutes from './modules/nat'
 import NodesRoutes from './modules/nodes'
@@ -211,6 +212,7 @@ const asyncRoutes: RouteRecordMainRaw[] = [
     children: [
       AlertRoutes,
       MonitorsRoutes,
+      GpuMonitorRoutes,
       ProbeRoutes,
       LogCenterRoutes,
     ],

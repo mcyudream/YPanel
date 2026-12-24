@@ -6,6 +6,8 @@
 // ③ 桌面右侧栏小组件：库内置时钟/日历 + YPanel 真数据卡（系统/磁盘/网络）。
 import type { AppDefinition, MenuItem } from '@yudream/yudream-webos-core'
 import {
+  useAppsStore,
+  useWindowsStore,
   YwControlCenter,
   YwDesktop,
   YwDock,
@@ -13,6 +15,7 @@ import {
   YwMenubar,
   YwNotificationCenter,
   YwQuickLaunch,
+  YwSettingsApp,
   YwWidgetGallery,
 } from '@yudream/yudream-webos-arco'
 import {
@@ -23,13 +26,13 @@ import {
   useWebOS,
   WebOSProvider,
 } from '@yudream/yudream-webos-vue'
-import { useAppsStore, useWindowsStore } from '@yudream/yudream-webos-arco'
 import { computed, defineComponent, h, markRaw, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { appIconSrc, storeApi } from '@/api/modules/store'
+import YdWebBrowser from '@/components/YdWebBrowser/index.vue'
+import TaskCenter from '@/layouts/components/Topbar/Toolbar/TaskCenter/index.vue'
 import { i18n } from '@/locales'
 import ContainerAppDetailApp from './apps/ContainerAppDetailApp.vue'
-import YdWebBrowser from '@/components/YdWebBrowser/index.vue'
-import { appIconSrc, storeApi } from '@/api/modules/store'
 
 import ContainerDetailApp from './apps/ContainerDetailApp.vue'
 import FileApp from './apps/FileApp.vue'
@@ -40,7 +43,6 @@ import TerminalApp from './apps/TerminalApp.vue'
 import TextEditorApp from './apps/TextEditorApp.vue'
 import { YwEmbedKey } from './embed'
 import { lastFocusedWin } from './focus-scene'
-import { YwSettingsApp } from '@yudream/yudream-webos-arco'
 import { wallpapers } from './wallpapers'
 import ClockWidget from './widgets/ClockWidget.vue'
 import DiskWidget from './widgets/DiskWidget.vue'
@@ -125,6 +127,7 @@ const launcherApps: AppDefinition[] = [
   // ── 全量纳管补齐（2026-10-09）：数据库管理台/监控域/智能域其余页面，路径语义与 router/modules 一一对应 ──
   { id: 'dbadmin', name: i18n.global.t('desktop.apps.dbadmin'), icon: 'i-lucide-database-zap', component: () => import('@/views/dbadmin/index.vue'), category: 'database', keywords: 'dbadmin shujuku guanlitai database admin gongzuotai', defaultSize: { width: 1080, height: 680 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 72 } },
   { id: 'probe', name: i18n.global.t('desktop.apps.probe'), icon: 'i-lucide-radar', component: () => import('@/views/probe/index.vue'), category: 'monitor', keywords: 'tanzhen probe jiankonghttp tcp', defaultSize: { width: 960, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 226 } },
+  { id: 'gpu-monitor', name: i18n.global.t('menu.gpuMonitor'), icon: 'i-lucide-gpu', component: () => import('@/views/gpu-monitor/index.vue'), category: 'monitor', keywords: 'gpu jiankong xianqia graphics monitor', defaultSize: { width: 960, height: 640 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 224 } },
   { id: 'logcenter', name: i18n.global.t('desktop.apps.logcenter'), icon: 'i-lucide-scroll-text', component: () => import('@/views/logcenter/index.vue'), category: 'monitor', keywords: 'rizhizhongxin logcenter log journal rizhi', defaultSize: { width: 1080, height: 640 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 236 } },
   { id: 'ai-providers', name: i18n.global.t('desktop.apps.ai-providers'), icon: 'i-lucide-plug', component: () => import('@/views/ai/providers.vue'), category: 'ai', keywords: 'gongyingshang provider moxing model llm api', defaultSize: { width: 920, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 31 } },
   { id: 'ai-knowledge', name: i18n.global.t('desktop.apps.ai-knowledge'), icon: 'i-lucide-book-open', component: () => import('@/views/ai/knowledge.vue'), category: 'ai', keywords: 'zhishiku knowledge wendang rag', defaultSize: { width: 920, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 32 } },
@@ -260,7 +263,9 @@ async function refreshStoreDesktopApps() {
     const infos = await storeApi.installed()
     const wanted = new Map<string, { name: string, icon: string, url: string }>()
     for (const it of infos) {
-      if (!it.adminUI?.url) continue
+      if (!it.adminUI?.url) {
+        continue
+      }
       wanted.set(`store-${it.composeProject}`, {
         name: it.adminUI.name || it.appName || it.name,
         icon: appIconSrc(it.iconUrl),
@@ -268,7 +273,9 @@ async function refreshStoreDesktopApps() {
       })
     }
     for (const [id, def] of wanted) {
-      if (storeDesktopApps.has(id)) continue
+      if (storeDesktopApps.has(id)) {
+        continue
+      }
       const url = def.url
       appsStore.register({
         id,
@@ -330,10 +337,14 @@ function watchLayoutAutoSync() {
   setInterval(() => {
     const cur = localStorage.getItem('ypanel.webos.desktop.layout') || ''
     if (cur !== lastLayoutSent) {
-      if (layoutTimer) clearTimeout(layoutTimer)
+      if (layoutTimer) {
+        clearTimeout(layoutTimer)
+      }
       layoutTimer = setTimeout(() => {
         const val = localStorage.getItem('ypanel.webos.desktop.layout') || ''
-        if (val === lastLayoutSent) return
+        if (val === lastLayoutSent) {
+          return
+        }
         lastLayoutSent = val
         void (async () => {
           try {
@@ -475,6 +486,7 @@ onBeforeUnmount(() => {
   <WebOSProvider :wallpaper="currentWallpaper">
     <YwMenubar title="YPanel" :show-clock="true" :fallback-menus="noFallbackMenus" @logoclick="showLaunchpad = true">
       <template #tray>
+        <TaskCenter />
         <span class="yw-tray-action" :title="$t('desktop.menu.backClassic')" @click="backToClassic">
           <i class="i-lucide-panel-left" />
           <span>{{ $t('desktop.tray.classicPanel') }}</span>
@@ -504,8 +516,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .yw-tray-action {
   display: inline-flex;
-  align-items: center;
   gap: 4px;
+  align-items: center;
   height: 24px;
   padding: 0 8px;
   margin-right: 4px;
@@ -517,8 +529,8 @@ onBeforeUnmount(() => {
 }
 
 .yw-tray-action:hover {
-  background: rgb(255 255 255 / 12%);
   color: var(--yw-label);
+  background: rgb(255 255 255 / 12%);
 }
 
 .yw-tray-icon {
@@ -548,8 +560,8 @@ onBeforeUnmount(() => {
 
 .yw-provider .yp-page-header {
   gap: 8px !important;
-  margin: 8px 8px 0 !important;
   padding: 6px 10px !important;
+  margin: 8px 8px 0 !important;
   background: transparent !important;
   border-bottom: none !important;
   border-radius: 8px 8px 0 0;

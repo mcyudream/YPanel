@@ -11,6 +11,7 @@ import Hotkeys from './components/Hotkeys/index.vue'
 import MainSidebar from './components/MainSidebar/index.vue'
 import SubSidebar from './components/SubSidebar/index.vue'
 import Topbar from './components/Topbar/index.vue'
+import TaskCenter from './components/Topbar/Toolbar/TaskCenter/index.vue'
 import LinkView from './components/views/link.vue'
 
 defineOptions({
@@ -192,6 +193,7 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
       <Component :is="useSlots('layout-bottom')" />
     </div>
     <Hotkeys />
+    <TaskCenter v-if="!isToolbarEnable" :show-trigger="false" />
     <template v-if="enableAppSetting">
       <div class="text-primary-foreground rounded-l-md bg-primary flex-center size-12 cursor-pointer inset-e-0 inset-t-[calc(50%+250px)] fixed z-10" @click="eventBus.emit('global-app-setting-toggle')">
         <FaIcon name="i-uiw:setting-o" class="size-6 animate-spin animate-duration-3000" />

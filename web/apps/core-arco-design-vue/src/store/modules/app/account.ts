@@ -11,6 +11,7 @@ export const useAppAccountStore = defineStore('appAccount', () => {
   const token = ref(localStorage.getItem('token') ?? '')
   const account = ref(localStorage.getItem('account') ?? '')
   const avatar = ref(localStorage.getItem('avatar') ?? '')
+  const userId = ref(0)
 
   // 权限信息
   const permissions = ref<string[]>([])
@@ -34,6 +35,7 @@ export const useAppAccountStore = defineStore('appAccount', () => {
     localStorage.setItem('token', res.data.token)
     localStorage.setItem('avatar', res.data.avatar)
     account.value = res.data.account
+    userId.value = res.data.userId
     token.value = res.data.token
     avatar.value = res.data.avatar
   }
@@ -42,6 +44,7 @@ export const useAppAccountStore = defineStore('appAccount', () => {
   function logout(redirect = router.currentRoute.value.fullPath) {
     localStorage.removeItem('token')
     token.value = ''
+    userId.value = 0
     router.push({
       name: 'login',
       query: {
@@ -54,6 +57,7 @@ export const useAppAccountStore = defineStore('appAccount', () => {
   function requestLogout() {
     localStorage.removeItem('token')
     token.value = ''
+    userId.value = 0
     router.push({
       name: 'login',
       query: {
@@ -83,8 +87,12 @@ export const useAppAccountStore = defineStore('appAccount', () => {
 
   // 获取权限
   async function getPermissions() {
+    const requestedToken = token.value
     const res = await apiApp.permission()
-    permissions.value = res.data.permissions
+    if (requestedToken && token.value === requestedToken) {
+      permissions.value = res.data.permissions
+      userId.value = res.data.userId
+    }
   }
 
   // 修改密码
@@ -98,6 +106,7 @@ export const useAppAccountStore = defineStore('appAccount', () => {
   return {
     token,
     account,
+    userId,
     avatar,
     permissions,
     isLogin,

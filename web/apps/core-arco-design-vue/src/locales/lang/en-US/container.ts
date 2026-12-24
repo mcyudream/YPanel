@@ -107,6 +107,7 @@ export default {
     deleteTitle: 'Delete container - {name}',
   },
   apps: {
+    metadataFailed: 'Failed to load app names and icons: {msg}',
     noDockerMsg: 'No usable Docker environment detected (/var/run/docker.sock); app management is unavailable',
     showUndeployed: 'Show undeployed projects',
     cardHint: 'Click a card for details; use the Containers dialog for per-service power actions, logs and terminal',
@@ -446,7 +447,7 @@ export default {
   },
   src: {
     title: 'Create app from source',
-    gitUrlLabel: "Git repository URL (https:// or git{'@'}…, cloned on the server)",
+    gitUrlLabel: 'Git repository URL (https:// or git{\'@\'}…, cloned on the server)',
     branchLabel: 'Branch (empty = default)',
     credLabel: 'Private repo credential',
     credLib: 'Credentials ({n})',

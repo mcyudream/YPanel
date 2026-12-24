@@ -1,11 +1,13 @@
 import type { AIProvider } from '@/api/modules/ai'
 import type { ChatAttachment, ChatContext, ChatMessage, ChatSettings, ChatSnapshot, ChatStart } from '@/api/modules/aiChat'
 import { defineStore } from 'pinia'
-import { markRaw, reactive, ref, watch } from 'vue'
+import { computed, markRaw, reactive, ref, watch } from 'vue'
 import aiApi from '@/api/modules/ai'
 import { aiChatApi, defaultChatSettings, readChatStream } from '@/api/modules/aiChat'
 import { i18n } from '@/locales'
 import { useAppAccountStore } from '@/store/modules/app/account'
+import { localChatDefaultsKey, validateLocalChatDefaults } from '@/utils/aiChatPreferences'
+import { hasChatModel } from '@/utils/aiModelCatalog'
 import { createUuid } from '@/utils/uuid'
 
 export interface DraftAttachment {
@@ -59,9 +61,30 @@ function waitToReattach(ms: number, signal: AbortSignal) {
 }
 
 export const useAiChatStore = defineStore('aiChat', () => {
+  const account = useAppAccountStore()
   const entries = reactive<Record<number, ChatEntry>>({})
   const providers = ref<AIProvider[]>([])
-  const defaults = ref(defaultChatSettings())
+  const serverDefaults = ref(defaultChatSettings())
+  const localDefaults = ref<ChatSettings>()
+  const ready = ref(false)
+  const hasLocalDefaults = computed(() => !!localDefaults.value)
+  const defaults = computed(() => {
+    const settings = clone(localDefaults.value ?? serverDefaults.value)
+    if (!settings.providerId) {
+      const base = serverDefaults.value
+      const provider = providers.value.find(p => p.id === base.providerId)
+        ?? providers.value.find(p => p.isDefault) ?? providers.value[0]
+      if (provider) {
+        settings.providerId = provider.id
+        settings.model = provider.id === base.providerId ? base.model || provider.model : provider.model
+      }
+    }
+    else if (!settings.model) {
+      // Older defaults could leave the model blank to use that provider's own default.
+      settings.model = providers.value.find(p => p.id === settings.providerId)?.model ?? ''
+    }
+    return settings
+  })
   const listRevision = ref(0)
   let draftSequence = 0
   let epoch = 0
@@ -73,32 +96,89 @@ export const useAiChatStore = defineStore('aiChat', () => {
     return entries[id] ||= { id, title: '', version: 0, runId: '', cursor: 0, status: 'idle', messages: [], total: 0, hasMore: false, settings: clone(defaults.value), draft: '', uploads: [], loading: false, sending: false, connected: false, error: '', notice: '', revision: 0 }
   }
   function create() {
+    if (ready.value) {
+      reloadLocalDefaults()
+    }
     return entry(--draftSequence).id
   }
+  function reloadLocalDefaults() {
+    const key = account.token && localChatDefaultsKey(account.userId)
+    try {
+      const raw = key ? localStorage.getItem(key) : null
+      localDefaults.value = raw ? validateLocalChatDefaults(JSON.parse(raw)) : undefined
+    }
+    catch {
+      localDefaults.value = undefined
+    }
+  }
+  function writeLocalDefaults(value?: ChatSettings) {
+    const key = account.token && localChatDefaultsKey(account.userId)
+    if (!key) {
+      throw new Error(i18n.global.t('aiAssistant.defaultsAccountUnavailable'))
+    }
+    try {
+      if (value) {
+        localStorage.setItem(key, JSON.stringify(value))
+      }
+      else {
+        localStorage.removeItem(key)
+      }
+    }
+    catch {
+      throw new Error(i18n.global.t('aiAssistant.defaultsStorageUnavailable'))
+    }
+    localDefaults.value = value
+  }
+  function saveLocalDefaults(value: ChatSettings) {
+    const settings = validateLocalChatDefaults(value)
+    if (!settings) {
+      throw new Error(i18n.global.t('aiAssistant.defaultsInvalid'))
+    }
+    if (settings.providerId && !hasChatModel(providers.value, settings)) {
+      throw new Error(i18n.global.t('aiAssistant.modelUnavailable'))
+    }
+    if (settings.summaryProviderId && !hasChatModel(providers.value, { providerId: settings.summaryProviderId, model: settings.summaryModel })) {
+      throw new Error(i18n.global.t('aiAssistant.summaryModelUnavailable'))
+    }
+    writeLocalDefaults(settings)
+  }
+  function clearLocalDefaults() {
+    writeLocalDefaults()
+  }
   async function initialize() {
+    if (ready.value) {
+      return
+    }
     const generation = epoch
-    initializing ||= Promise.all([aiApi.providers(), aiChatApi.defaults()]).then(([ps, settings]) => {
+    if (initializing) {
+      return initializing
+    }
+    const pending = Promise.all([aiApi.providers(), aiChatApi.defaults()]).then(([ps, settings]) => {
       if (generation !== epoch) {
         return
       }
       providers.value = ps
-      defaults.value = settings
-      const provider = ps.find(p => p.id === settings.providerId) || ps.find(p => p.isDefault) || ps[0]
-      if (provider && !settings.providerId) {
-        Object.assign(defaults.value, { providerId: provider.id, model: provider.model })
-      }
+      serverDefaults.value = settings
+      reloadLocalDefaults()
+      // Views may mount a blank draft before the catalogue and defaults arrive.
       for (const e of Object.values(entries)) {
         if (e.id < 0 && !e.settings.providerId) {
           e.settings = clone(defaults.value)
         }
       }
-    }).catch((err) => {
-      initializing = undefined
-      throw err
+      ready.value = true
+    }).finally(() => {
+      if (initializing === pending) {
+        initializing = undefined
+      }
     })
-    return initializing
+    initializing = pending
+    return pending
   }
   async function reloadProviders() {
+    if (!ready.value) {
+      return
+    }
     const generation = epoch
     const ps = await aiApi.providers()
     if (generation === epoch) {
@@ -140,26 +220,40 @@ export const useAiChatStore = defineStore('aiChat', () => {
       throw new Error('SSE assistant missing')
     }
     const segs = m.segments ||= []
-    if (ev.content) {
-      m.content += ev.content
+    for (const type of ['text', 'reasoning'] as const) {
+      const key = type === 'text' ? 'content' : 'reasoning'
+      const chunk = ev[key]
+      if (!chunk) {
+        continue
+      }
+      m[key] = (m[key] || '') + chunk
       let tail = segs.at(-1)
-      if (tail?.type !== 'text') {
-        tail = { type: 'text', text: '' }
+      if (tail?.type !== type) {
+        tail = { type, text: '' }
         segs.push(tail)
       }
-      tail.text = (tail.text || '') + ev.content
-    }
-    if (ev.reasoning) {
-      m.reasoning = (m.reasoning || '') + ev.reasoning
+      tail.text = (tail.text || '') + chunk
     }
     if (ev.step?.type === 'tool') {
-      segs.push({ type: 'tool', id: ev.step.id, name: ev.step.name, args: ev.step.detail, status: 'running' })
+      const { id, name, detail, module, source, risk, nodeId, nodeName } = ev.step
+      segs.push({ type: 'tool', id, name, args: detail, module, source, risk, nodeId, nodeName, status: 'running' })
+    }
+    if (ev.step_progress) {
+      const { id, progress } = ev.step_progress
+      const seg = segs.findLast(s => s.type === 'tool' && !s.done && s.id === id)
+      if (seg && progress?.phase) {
+        const phases = seg.phases ||= seg.progress ? [seg.progress.phase] : []
+        if (seg.progress?.phase !== progress.phase && phases.length < 12) {
+          phases.push(progress.phase)
+        }
+        seg.progress = progress
+      }
     }
     if (ev.step_result) {
       const r = ev.step_result
-      const seg = [...segs].reverse().find(s => s.type === 'tool' && s.name === r.name && (!r.id || s.id === r.id))
-      if (seg) {
-        Object.assign(seg, { summary: r.detail, output: r.output, outputId: r.outputId, status: r.status, done: true })
+      const seg = segs.findLast(s => s.type === 'tool' && s.name === r.name && (!r.id || s.id === r.id))
+      if (seg && !seg.done) {
+        Object.assign(seg, { durationMs: r.durationMs, view: r.view, summary: r.detail, output: r.output, outputId: r.outputId, status: r.status, done: true })
       }
     }
     if (ev.ask) {
@@ -171,7 +265,9 @@ export const useAiChatStore = defineStore('aiChat', () => {
     if (ev.ask_result) {
       const seg = segs.find(s => s.askId === ev.ask_result.id)
       if (seg) {
-        Object.assign(seg, { done: !ev.ask_result.approved, status: ev.ask_result.approved ? 'running' : '已拒绝' })
+        const { approved, reason } = ev.ask_result
+        const statuses: Record<string, string> = { timeout: '已超时', interrupted: '已中断', denied: '已拒绝' }
+        Object.assign(seg, { done: !approved, status: approved ? 'running' : statuses[reason] || '已拒绝' })
       }
     }
     if (ev.ask_user) {
@@ -202,7 +298,7 @@ export const useAiChatStore = defineStore('aiChat', () => {
       m.pending = false
       m.durationMs = ev.durationMs
       for (const seg of segs) {
-        if (seg.type !== 'text' && !seg.done) {
+        if ((seg.type === 'tool' || seg.type === 'question') && !seg.done) {
           Object.assign(seg, { done: true, status: '已中断' })
         }
       }
@@ -362,6 +458,9 @@ export const useAiChatStore = defineStore('aiChat', () => {
     if (e.uploads.some(u => !u.attachment || u.error)) {
       throw new Error('附件尚未就绪')
     }
+    if (ready.value && e.id < 0 && !e.request && !hasChatModel(providers.value, e.settings)) {
+      throw new Error(i18n.global.t('aiAssistant.modelUnavailable'))
+    }
     const body: ChatStart = { conversationId: Math.max(0, e.id), requestId: createUuid(), version: e.id > 0 ? e.version : undefined, content: e.draft, attachmentIds: e.uploads.map(u => u.attachment!.id), settings: clone(e.settings), scene, focus }
     if (e.request && (e.request.content !== body.content || JSON.stringify(e.request.attachmentIds) !== JSON.stringify(body.attachmentIds))) {
       throw new Error('请先重试上一次发送以确认结果')
@@ -478,6 +577,17 @@ export const useAiChatStore = defineStore('aiChat', () => {
       e.error = errorText(err)
     }
   }
+  async function saveConversationSettings(e: ChatEntry, value: ChatSettings) {
+    const generation = epoch
+    const settings = clone(value)
+    if (e.id > 0) {
+      await aiChatApi.update(e.id, { settings })
+    }
+    if (generation === epoch) {
+      e.settings = settings
+      void refresh(e)
+    }
+  }
   function reset() {
     epoch++
     for (const c of connections.values()) {
@@ -498,12 +608,10 @@ export const useAiChatStore = defineStore('aiChat', () => {
     }
     providers.value = []
     initializing = undefined
-    defaults.value = defaultChatSettings()
+    ready.value = false
+    serverDefaults.value = defaultChatSettings()
+    localDefaults.value = undefined
   }
-  watch(() => useAppAccountStore().token, (v, old) => {
-    if (v !== old) {
-      reset()
-    }
-  })
-  return { entries, providers, defaults, listRevision, entry, create, initialize, reloadProviders, observe, refresh, send, upload, retryUpload, removeUpload, older, stop, applySnapshot }
+  watch(() => account.token, reset, { flush: 'sync' })
+  return { entries, providers, defaults, ready, hasLocalDefaults, listRevision, entry, create, initialize, reloadProviders, reloadLocalDefaults, saveLocalDefaults, clearLocalDefaults, saveConversationSettings, observe, refresh, send, upload, retryUpload, removeUpload, older, stop, applySnapshot }
 })

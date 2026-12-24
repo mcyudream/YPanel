@@ -1,0 +1,25 @@
+.tool-block,
+.tool-inspector {
+  --tool-good: #088366;
+  --tool-warn: #a35a07;
+  --tool-bad: #ce3648;
+  --tool-blue: #2563ca;
+  --tool-violet: #7148c4;
+}
+
+.dark .tool-block,
+.dark .tool-inspector {
+  --tool-good: #46d5ad;
+  --tool-warn: #fac467;
+  --tool-bad: #fb8190;
+  --tool-blue: #79b3fc;
+  --tool-violet: #bd9bff;
+}
+
+:is(.tool-block, .tool-inspector) {
+  [data-tone="good"] { color: var(--tool-good); }
+  [data-tone="warn"] { color: var(--tool-warn); }
+  [data-tone="bad"] { color: var(--tool-bad); }
+  [data-tone="blue"] { color: var(--tool-blue); }
+  [data-tone="violet"] { color: var(--tool-violet); }
+}

@@ -91,12 +91,30 @@ curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | ba
 
 ### 纳管其他节点
 
-在已有面板的服务器上执行（配对码在主面板「节点管理 → 添加节点」生成，一次性、10 分钟有效）：
+在需要纳管的其他服务器上，以 root 执行。可以先独立安装 agent：
+
+```bash
+curl -fsSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh -o quick_start.sh
+bash quick_start.sh --mode node
+```
+
+此时服务已注册，状态为「待配对」，管理接口尚未启动。准备接入时，在主面板「节点管理 → 添加节点」生成配对码（一次性、10 分钟有效），再在节点上执行：
+
+```bash
+ypagent pair --core http://面板地址:8880 --code 配对码 --name node-1
+ypagent info
+```
+
+配对成功并保存凭据后，会自动启动/重启服务；`--core` 填面板根地址，不包含安全入口。`--name` 可省略，默认由主机名生成合法节点名。未配对时重启机器也不会反复启动 agent。
+
+原来的「安装时直接配对」方式仍然可用：
 
 ```bash
 curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | bash -s -- \
   --mode node --core http://面板地址:8880 --code 配对码 --node-name node-1
 ```
+
+重跑安装而不传 `--core`/`--code` 会保留已有配对。配对失败不删除旧凭据，也不盲目重试一次性配对码；修正地址或重新生成配对码后执行 `ypagent pair` 即可，无需重新下载安装。
 
 远端节点的 GPU 卡片需要升级对应的 Linux agent。本机与远端均可读取 `nouveau`、`amdgpu` 等驱动公开的指标；NVIDIA 专有驱动可使用已安装的 `nvidia-smi`。`—` 表示该指标不可读，不代表用量为 0；面板不会安装或切换驱动。
 
@@ -156,12 +174,18 @@ bash quick_start.sh --uninstall   # 等价脚本方式
 被纳管节点（`--mode node` 安装）同样有全局命令 `ypagent`：
 
 ```bash
+ypagent help            # 全部 CLI 命令
+ypagent pair --core http://面板地址:8880 --code 配对码 --name node-1
 ypagent info            # 节点信息：版本/节点名/core 地址/凭据/服务状态/core 可达性
 ypagent status|start|stop|restart
 ypagent version
 ypagent update [--source gitee|github]   # 命令行自升级（面板不可达时的兜底通道）
 ypagent uninstall [--yes]                # 卸载（删除 /opt/ypagent 与配对凭据）
 ```
+
+`ypagent pair` 支持 `--addr HOST:PORT`（默认 `0.0.0.0:9527`）与 `--data DIR`（默认 `/etc/ypanel`），会将对应参数保存到 systemd drop-in，确保服务监听地址与配对上报一致。自行管理进程时可加 `--no-start`，只保存凭据，再用相同的 `-data`/`-addr` 参数启动；查询自定义数据目录用 `ypagent -data DIR info`。
+
+排障先用 `ypagent info` / `ypagent status`，再看 `journalctl -u ypagent -n 30 --no-pager`。若提示凭据已保存但服务失败，修复服务配置后执行 `ypagent restart`，无需再次使用已消费的配对码。`core 状态: 可达` 仅表示面板健康检查可达，实际节点连接状态以主面板「节点管理」为准。
 
 ---
 

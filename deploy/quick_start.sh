@@ -22,6 +22,7 @@
 #   --docker-mirror SRC        Docker 安装源：official|aliyun|tuna|ustc（默认 tuna）
 #
 # 节点（node）选项：
+#   不传 --core/--code 时仅安装，之后执行 ypagent pair --core URL --code CODE [--name NAME]
 #   --core URL                 主面板地址（如 http://192.168.1.10:8880）
 #   --code CODE                一次性配对码（主面板「节点管理」生成）
 #   --node-name NAME           节点名（默认主机名小写）
@@ -113,6 +114,8 @@ if [ "$UNINSTALL" = "1" ]; then
   if [ "$MODE" = "node" ]; then
   systemctl disable --now "$AGENT_SERVICE" 2>/dev/null || true
   rm -f /etc/systemd/system/${AGENT_SERVICE}.service
+  rm -f /etc/systemd/system/${AGENT_SERVICE}.service.d/20-ypanel-pair.conf
+  rmdir /etc/systemd/system/${AGENT_SERVICE}.service.d 2>/dev/null || true
   systemctl daemon-reload
   rm -rf "$NODE_DIR" /etc/ypanel
   rm -f /usr/local/bin/ypagent
@@ -156,16 +159,14 @@ if [ "$MODE" = "panel" ] && has_tty && [ "$UPGRADE" != "1" ]; then
   fi
   ask SOURCE "软件下载源：auto/gitee/github" "$SOURCE"
 elif [ "$MODE" = "node" ] && has_tty; then
-  if [ -z "$CORE_URL" ]; then
+  if [ -z "$CORE_URL" ] && [ -n "$PAIR_CODE" ]; then
     ask CORE_URL "主面板地址（如 http://192.168.1.10:8880）" ""
-    [ -z "$CORE_URL" ] && err "必须提供主面板地址（--core）"
   fi
-  if [ -z "$PAIR_CODE" ]; then
+  if [ -z "$PAIR_CODE" ] && [ -n "$CORE_URL" ]; then
     log "请先在主面板「节点管理 → 添加节点」生成配对码"
     ask PAIR_CODE "配对码" ""
-    [ -z "$PAIR_CODE" ] && err "必须提供配对码（--code）"
   fi
-  if [ -z "$NODE_NAME" ]; then
+  if [ -n "$CORE_URL" ] && [ -n "$PAIR_CODE" ] && [ -z "$NODE_NAME" ]; then
     __hn=$(hostname | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | sed 's/-*$//')
     ask NODE_NAME "节点名" "${__hn:-node-$(date +%s)}"
   fi
@@ -174,15 +175,21 @@ fi
 
 # ---- 引导后的参数兜底 ----
 if [ "$MODE" = "node" ]; then
-  [ -n "$CORE_URL" ] || err "节点模式必须提供 --core（主面板地址）"
-  [ -n "$PAIR_CODE" ] || err "节点模式必须提供 --code（配对码）"
-  if [ -z "$NODE_NAME" ]; then
-    NODE_NAME=$(hostname | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | sed 's/-*$//')
+  if { [ -n "$CORE_URL" ] && [ -z "$PAIR_CODE" ]; } || { [ -z "$CORE_URL" ] && [ -n "$PAIR_CODE" ]; }; then
+    err "立即配对需同时提供 --core 和 --code；也可两者均不传，先安装后用 ypagent pair 配对"
   fi
-  [ -n "$NODE_NAME" ] || NODE_NAME="node-$(date +%s)"
-  echo "$NODE_NAME" | grep -qE '^[a-z][a-z0-9-]{1,30}[a-z0-9]$' || err "节点名不合法（小写字母开头，小写字母/数字/连字符，3~32 位）: $NODE_NAME"
+  if [ -n "$CORE_URL" ]; then
+    if [ -z "$NODE_NAME" ]; then
+      NODE_NAME=$(hostname | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | sed 's/^-*//;s/-*$//')
+      if ! echo "$NODE_NAME" | grep -qE '^[a-z][a-z0-9-]{1,30}[a-z0-9]$'; then
+        NODE_NAME="node-$(date +%s)"
+      fi
+    fi
+    echo "$NODE_NAME" | grep -qE '^[a-z][a-z0-9-]{1,30}[a-z0-9]$' || err "节点名不合法（小写字母开头，小写字母/数字/连字符，3~32 位）: $NODE_NAME"
+  fi
   [ "$UPGRADE" = "1" ] && err "节点模式不支持 --upgrade（升级请用面板「节点管理」的一键更新）"
 fi
+case "$MODE" in panel|node) ;; *) err "未知安装模式: $MODE（panel|node）" ;; esac
 
 # ---- 下载源解析（panel 与 node 共用同一 Release 包，内含 ypanel + ypagent） ----
 resolve_asset() {
@@ -309,6 +316,13 @@ fi
 # ---- 节点模式：纯 agent 安装（不装面板） ----
 if [ "$MODE" = "node" ]; then
   log "安装节点 agent（${NODE_DIR}，不装面板）…"
+  PAIR_DIR=""
+  PAIR_PID=""
+  cleanup_node_pair() {
+    if [ -n "$PAIR_PID" ]; then kill -KILL "$PAIR_PID" 2>/dev/null || true; fi
+    if [ -n "$PAIR_DIR" ]; then rm -rf "$PAIR_DIR"; fi
+  }
+  trap cleanup_node_pair EXIT
   # 旧布局兼容：早期手工部署把二进制直接放在 $NODE_DIR（文件），迁移为目录布局
   if [ -f "$NODE_DIR" ]; then
     warn "检测到旧布局（$NODE_DIR 为文件），迁移为 ${NODE_DIR}.old-bin"
@@ -320,38 +334,25 @@ if [ "$MODE" = "node" ]; then
   rm -rf "$TMP_DIR"
   if [ -f "${NODE_DIR}/ypagent" ]; then
     warn "已存在旧版 agent，更新中…"
-    systemctl stop "$AGENT_SERVICE" 2>/dev/null || true
   fi
+  AGENT_WAS_ACTIVE=0
+  if systemctl is-active --quiet "$AGENT_SERVICE"; then AGENT_WAS_ACTIVE=1; fi
   mv -f "${NODE_DIR}/ypagent.new" "${NODE_DIR}/ypagent"
   # CLI 全局命令软链（ypagent version/info/status/update/uninstall 任意路径可用）
   ln -sf "${NODE_DIR}/ypagent" /usr/local/bin/ypagent
 
-  log "配对到主面板 ${CORE_URL}（节点名：${NODE_NAME}）…"
-  rm -f /etc/ypanel/agent.json   # 清旧凭据（配对轮询以凭据文件出现为准）
-  # -pair-only：配对成功落凭据（/etc/ypanel/agent.json）即退出；正式服务由 systemd 无参启动
-  if ! "${NODE_DIR}/ypagent" -core "$CORE_URL" -code "$PAIR_CODE" -name "$NODE_NAME" -pair-only 2>/dev/null; then
-    # 旧版 agent 无 -pair-only：后台跑配对，轮询凭据文件出现后结束（systemd 正式接管）
-    nohup "${NODE_DIR}/ypagent" -core "$CORE_URL" -code "$PAIR_CODE" -name "$NODE_NAME" > /var/log/${AGENT_SERVICE}-pair.log 2>&1 &
-    PAIR_PID=$!
-    PAIRED=0
-    for i in $(seq 1 30); do
-      [ -f /etc/ypanel/agent.json ] && PAIRED=1 && break
-      sleep 2
-    done
-    kill "$PAIR_PID" 2>/dev/null || true
-    sleep 1
-    [ "$PAIRED" = "1" ] || err "配对失败：请检查主面板地址/配对码（配对码一次性且 10 分钟有效，可重新生成）；日志 /var/log/${AGENT_SERVICE}-pair.log"
-    log "配对成功（旧版 agent 回退模式）"
-  fi
-
-  cat > /etc/systemd/system/${AGENT_SERVICE}.service <<EOF
+  # 重跑安装保留已有单元及 drop-in；新安装才写标准服务。
+  if [ ! -f /etc/systemd/system/${AGENT_SERVICE}.service ]; then
+    cat > /etc/systemd/system/${AGENT_SERVICE}.service <<EOF
 [Unit]
 Description=YPanel Node Agent
 After=network-online.target
 Wants=network-online.target
+ConditionPathExists=/etc/ypanel/agent.json
 
 [Service]
 Type=simple
+UnsetEnvironment=YPANEL_AGENT_TOKEN YPANEL_CORE_URL YPANEL_PAIR_CODE
 ExecStart=${NODE_DIR}/ypagent
 Restart=on-failure
 RestartSec=5
@@ -359,19 +360,90 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+  fi
   systemctl daemon-reload
-  systemctl enable --now "$AGENT_SERVICE"
-  sleep 2
-  if systemctl is-active --quiet "$AGENT_SERVICE"; then
-    log "节点 agent 已启动并接入主面板"
+  systemctl enable "$AGENT_SERVICE"
+
+  if [ -n "$CORE_URL" ]; then
+    log "配对到主面板（节点名：${NODE_NAME}）…"
+    # 使用独立目录，旧版的非原子写与“写失败仍返回 0”也不会破坏已有凭据或误判成功。
+    mkdir -p /etc/ypanel
+    PAIR_DIR=$(mktemp -d /etc/ypanel/.pair.XXXXXX)
+    PAIR_LOG="/var/log/${AGENT_SERVICE}-pair.log"
+    AGENT_HELP=$("${NODE_DIR}/ypagent" -h 2>&1 || true)
+    PAIRED=0
+    if printf '%s' "$AGENT_HELP" | grep -q -- '-pair-only'; then
+      # 能力检测与执行分开：真实配对错误不重新消费配对码，不吞掉错误输出。
+      if YPANEL_AGENT_TOKEN="" "${NODE_DIR}/ypagent" -core "$CORE_URL" -code "$PAIR_CODE" -name "$NODE_NAME" -data "$PAIR_DIR" -pair-only > "$PAIR_DIR/pair.log" 2>&1; then
+        [ -s "$PAIR_DIR/agent.json" ] && PAIRED=1
+      fi
+      cat "$PAIR_DIR/pair.log" >&2
+    else
+      warn "旧版 agent 缺少 -pair-only，使用兼容配对通道（最多 60 秒）"
+      YPANEL_AGENT_TOKEN="" "${NODE_DIR}/ypagent" -core "$CORE_URL" -code "$PAIR_CODE" -name "$NODE_NAME" -data "$PAIR_DIR" > "$PAIR_DIR/pair.log" 2>&1 &
+      PAIR_PID=$!
+      for i in $(seq 1 30); do
+        if [ -s "$PAIR_DIR/agent.json" ]; then PAIRED=1; break; fi
+        kill -0 "$PAIR_PID" 2>/dev/null || break
+        sleep 2
+      done
+      kill "$PAIR_PID" 2>/dev/null || true
+      sleep 1
+      kill -KILL "$PAIR_PID" 2>/dev/null || true
+      wait "$PAIR_PID" 2>/dev/null || true
+      PAIR_PID=""
+    fi
+    install -m 0600 "$PAIR_DIR/pair.log" "$PAIR_LOG"
+    # 旧版会在部分写入失败后仅记 warning 并返回 0，非空文件也不能当成功。
+    if grep -q '凭据落盘失败' "$PAIR_DIR/pair.log"; then PAIRED=0; fi
+    if [ "$PAIRED" != "1" ]; then
+      rm -rf "$PAIR_DIR"
+      err "配对失败，原凭据保留；请检查上方错误或日志 $PAIR_LOG，重新生成配对码后重试，无需重新安装 agent"
+    fi
+    # 同目录原子替换；不预删旧凭据。
+    install -m 0600 "$PAIR_DIR/agent.json" /etc/ypanel/agent.json.new
+    mv -f /etc/ypanel/agent.json.new /etc/ypanel/agent.json
+    rm -rf "$PAIR_DIR"
+    # 显式安装即配对使用标准目录与监听端口，同步覆盖 CLI 曾生成的定制参数。
+    mkdir -p /etc/systemd/system/${AGENT_SERVICE}.service.d
+    cat > /etc/systemd/system/${AGENT_SERVICE}.service.d/20-ypanel-pair.conf <<EOF
+[Unit]
+ConditionPathExists=
+ConditionPathExists=/etc/ypanel/agent.json
+
+[Service]
+UnsetEnvironment=YPANEL_AGENT_TOKEN YPANEL_CORE_URL YPANEL_PAIR_CODE
+ExecStart=
+ExecStart=${NODE_DIR}/ypagent -data /etc/ypanel -addr 0.0.0.0:9527
+EOF
+    systemctl daemon-reload
+  fi
+
+  if [ -s /etc/ypanel/agent.json ] || [ "$AGENT_WAS_ACTIVE" = "1" ]; then
+    systemctl restart "$AGENT_SERVICE" || err "agent 重启失败，凭据已保留；请检查 journalctl -u ${AGENT_SERVICE} -n 30"
+    sleep 2
+    systemctl is-active --quiet "$AGENT_SERVICE" || err "agent 未正常运行，凭据已保留；请检查 journalctl -u ${AGENT_SERVICE} -n 30"
+    log "节点 agent 服务已启动，可用 ypagent info 检查面板连接"
   else
-    warn "agent 未正常运行，请检查：journalctl -u ${AGENT_SERVICE} -n 20"
+    log "节点 agent 已安装，状态：待配对（管理接口尚未启动）"
+    log "在主面板「节点管理 → 添加节点」生成配对码，然后执行："
+    log "  ypagent pair --core http://面板地址:8880 --code 配对码 --name node-1"
+    if ! "${NODE_DIR}/ypagent" help 2>/dev/null | grep -q 'ypagent pair'; then
+      warn "所选旧版本没有 pair 子命令，请使用："
+      AGENT_HELP=$("${NODE_DIR}/ypagent" -h 2>&1 || true)
+      if printf '%s' "$AGENT_HELP" | grep -q -- '-pair-only'; then
+        log "  ypagent -core http://面板地址:8880 -code 配对码 -name node-1 -pair-only"
+      else
+        log "  ypagent -core http://面板地址:8880 -code 配对码 -name node-1"
+        log "  配对成功后按 Ctrl+C 退出，再执行下方命令交给 systemd"
+      fi
+      log "  systemctl restart ${AGENT_SERVICE}"
+    fi
   fi
   log "=============================================="
-  log " 节点 agent 安装完成（${NODE_NAME}）"
-  log " 回到主面板「节点管理」即可看到本节点在线，"
-  log " 后续 agent 升级可直接在面板上一键更新"
-  log " CLI 命令:  ypagent version|info|status|update|uninstall（任意路径可用，ypagent 不带参数看全部）"
+  log " 节点 agent 安装完成"
+  log " 配对后可在主面板「节点管理」查看节点及一键升级"
+  log " CLI 命令:  ypagent help|pair|version|info|status|update|uninstall"
   log "=============================================="
   exit 0
 fi

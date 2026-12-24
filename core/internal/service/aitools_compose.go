@@ -79,7 +79,7 @@ func (s *AIService) aiToolsCompose(ctx context.Context) []aiToolDef {
 		{
 			Name: "list_compose_projects", Module: aiModCompose, Risk: aiRiskRead,
 			Desc:       "列出 compose 编排项目（含运行状态与服务清单）。input 可选 JSON：{\"search\":\"项目名关键词\"}。返回 items 含 name/dir/managed(托管可编辑)/running/total/services。",
-			Parameters: schObj(map[string]any{"search": schStr("项目名关键词")}),
+			Parameters: schObj(map[string]any{"node": schStr("目标节点 ID，默认 local"), "search": schStr("项目名关键词")}),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Node   string `json:"node"`
@@ -97,6 +97,7 @@ func (s *AIService) aiToolsCompose(ctx context.Context) []aiToolDef {
 				if out != nil {
 					items = *out
 				}
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "filter"})
 				filtered := make([]dto.ComposeProject, 0, len(items))
 				for _, pr := range items {
 					if matchAny(p.Search, pr.Name) {
@@ -271,7 +272,7 @@ func (s *AIService) aiToolsCompose(ctx context.Context) []aiToolDef {
 		{
 			Name: "delete_compose_project", Module: aiModCompose, Risk: aiRiskDanger,
 			Desc:       "删除托管 compose 项目（移除容器并删除项目目录内应用包文件；data 数据卷目录保留，会先向用户确认）。input JSON：{\"name\":\"项目名\"}",
-			Parameters: schObj(map[string]any{"name": schStr("托管项目名")}, "name"),
+			Parameters: schObj(map[string]any{"node": schStr("目标节点 ID，默认 local"), "name": schStr("托管项目名")}, "name"),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Node string `json:"node"`

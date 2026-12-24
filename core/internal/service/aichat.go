@@ -17,7 +17,7 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 	"github.com/ypanel/core/internal/model"
-	"github.com/ypanel/core/internal/rbac"
+	"github.com/ypanel/shared/dto"
 )
 
 // M60：长任务（多步安装/迁移/排查）经常超出小轮次上限后被静默掐断，放宽并配合耗尽提示。
@@ -73,7 +73,8 @@ func normalizeAIMode(mode string) string {
 	}
 }
 
-const aiSystemPrompt = "你是 YPanel 服务器管理面板的运维助手。用简洁中文回答服务器运维问题，回答使用 Markdown 格式。" +
+const aiSystemPrompt = "多步排查时，在开始与关键转折处用一句话说明下一步目的，避免逐项复述工具表格。" +
+	"你是 YPanel 服务器管理面板的运维助手。用简洁中文回答服务器运维问题，回答使用 Markdown 格式。" +
 	"面板能力按模块组织：需要某模块的工具时先调 load_tools 加载（模块目录见 load_tools 描述；用户当前页面相关模块通常已预注入，可直接调用）。" +
 	"查询类工具直接调用；写操作与危险操作（删除/停启/清理等）是否弹确认框取决于用户选择的权限档位——被拒绝或超时未确认的操作不得擅自重试，应说明情况并询问用户意愿。" +
 	"执行任何变更前，先用一句话向用户说明你要做什么。" +
@@ -197,6 +198,9 @@ func (s *AIService) RunAgentChat(
 	// roundsExhausted：跑满轮次上限仍未产出最终回答（M60 之前是静默退出，长任务像「AI 自己断联」）
 	roundsExhausted := true
 	for round := 0; round < rounds; round++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// M42：上下文压缩（超阈值时裁剪历史工具结果，保留最近 4 条完整）
 		if err := fitAIToolResults(msgs, cfg.ContextLimit-cfg.MaxOutputTokens-toolsTokens(defs)); err != nil {
 			return err
@@ -250,11 +254,16 @@ func (s *AIService) RunAgentChat(
 
 		loadCalled := false
 		for _, tc := range choice.ToolCalls {
-			emit(map[string]any{"step": map[string]string{
-				"type": "tool", "id": tc.ID, "name": tc.FunctionCall.Name,
-				"detail": maskSensitive(tc.FunctionCall.Arguments),
-			}})
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			def, known := findToolDef(defs, tc.FunctionCall.Name)
+			callID := tc.ID
+			if callID == "" {
+				callID = randAskID()
+			}
+			started := time.Now()
+			emit(map[string]any{"step": s.chatToolStep(ctx, def, callID, tc.FunctionCall.Name, tc.FunctionCall.Arguments)})
 			var result string
 			var terr error
 			// M42：同参数熔断——同工具+同参数连续失败 2 次后直接短路，不再执行
@@ -262,7 +271,7 @@ func (s *AIService) RunAgentChat(
 			if fuse[fuseKey] >= 2 {
 				result = "已熔断：该工具以完全相同的参数连续失败 2 次，已停止重试。请调整参数、补充前置步骤或改用其他方法。"
 				emit(map[string]any{"step_result": map[string]string{
-					"name": tc.FunctionCall.Name, "status": "熔断", "detail": "同参数连续失败，已短路", "output": "",
+					"id": callID, "name": tc.FunctionCall.Name, "status": "熔断", "detail": "同参数连续失败，已短路", "output": "",
 				}})
 				msgs = append(msgs, llms.MessageContent{
 					Role: llms.ChatMessageTypeTool,
@@ -279,7 +288,14 @@ func (s *AIService) RunAgentChat(
 			case known && def.Name == "ask_user":
 				result, terr = s.runAskUser(ctx, emit, ping, tc.FunctionCall.Arguments)
 			case known:
-				result, terr = s.governToolCall(context.WithValue(ctx, aiToolCallContextKey{}, tc.ID), def, tc.FunctionCall.Arguments, emit, ping, mode)
+				callCtx := context.WithValue(ctx, aiToolCallContextKey{}, callID)
+				callCtx = context.WithValue(callCtx, aiProgressKey{}, func(p dto.ToolProgress) {
+					if p.Phase == "executing" {
+						started = time.Now()
+					}
+					emit(map[string]any{"step_progress": map[string]any{"id": callID, "progress": p}})
+				})
+				result, terr = s.governToolCall(callCtx, def, tc.FunctionCall.Arguments, emit, ping, mode)
 			default:
 				result, terr = "", fmt.Errorf("未找到工具 %s（可能未通过 load_tools 加载对应模块）", tc.FunctionCall.Name)
 			}
@@ -303,12 +319,21 @@ func (s *AIService) RunAgentChat(
 					status = "无权限"
 				}
 			}
-			// 卡片主行：可读摘要（列表渲染/键值平铺）；展开项：原始输出（截断），均已脱敏
-			summary := truncText(strings.ReplaceAll(strings.TrimSpace(maskSensitive(toolSummary(def, result))), "\n", " "), 420)
-			output, outputID := s.persistAIToolOutput(ctx, tc.FunctionCall.Name, result)
-			emit(map[string]any{"step_result": map[string]string{
-				"id": tc.ID, "name": tc.FunctionCall.Name, "status": status, "detail": summary, "output": output, "outputId": outputID,
-			}})
+			if ctx.Err() != nil {
+				status = "已中断"
+			}
+			duration := time.Since(started).Milliseconds()
+			masked := maskSensitive(result)
+			summary := truncText(strings.ReplaceAll(strings.TrimSpace(toolSummary(def, masked)), "\n", " "), 420)
+			output, outputID := s.persistAIToolOutput(ctx, tc.FunctionCall.Name, masked)
+			event := map[string]any{"id": callID, "name": tc.FunctionCall.Name, "status": status, "detail": summary, "output": output, "outputId": outputID, "durationMs": duration}
+			if view := aiToolView(def.Name, masked); view != nil {
+				event["view"] = view
+			}
+			emit(map[string]any{"step_result": event})
+			if (def.Name == "get_disk_usage" || def.Name == "container_stats" || def.Name == "inspect_container" || def.Name == "query_database") && len(result) > 16000 {
+				result = truncText(result, 16000)
+			}
 			msgs = append(msgs, llms.MessageContent{
 				Role: llms.ChatMessageTypeTool,
 				Parts: []llms.ContentPart{llms.ToolCallResponse{
@@ -389,7 +414,7 @@ func maskSensitive(text string) string {
 
 var aiPEMSecret = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`)
 var aiBearerSecret = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
-var aiTextSecret = regexp.MustCompile(`(?i)(\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|credential)\b["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s&,;\}\]\n]+)`)
+var aiTextSecret = regexp.MustCompile(`(?i)(\b(?:[a-z0-9]+[_-])*(?:password|passwd|pass|rootpass|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|credential)\b["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s&,;\}\]\n]+)`)
 var aiURLSecret = regexp.MustCompile(`(https?://)[^\s/@]+:[^\s/@]+@`)
 
 func maskAIText(s string) string {
@@ -439,7 +464,7 @@ func maskSensitiveMap(m map[string]any) {
 
 func sensitiveKey(k string) bool {
 	kl := strings.ToLower(k)
-	return strings.Contains(kl, "password") || strings.Contains(kl, "passwd") ||
+	return kl == "rootpass" || kl == "pass" || strings.HasSuffix(kl, "_pass") || strings.Contains(kl, "accesskey") || strings.Contains(kl, "access_key") || strings.Contains(kl, "password") || strings.Contains(kl, "passwd") ||
 		strings.Contains(kl, "secret") || strings.Contains(kl, "token") || strings.Contains(kl, "pwd") || strings.Contains(kl, "apikey") || strings.Contains(kl, "api_key") || strings.Contains(kl, "api-key") || strings.Contains(kl, "authorization") || strings.Contains(kl, "privatekey") || strings.Contains(kl, "private_key") || strings.Contains(kl, "credential")
 }
 
@@ -504,15 +529,16 @@ func (s *AIService) governToolCall(
 		sec.settings = s.settings
 		if sec.DangerLockEnabled() {
 			err := errWrapAI("危险操作锁定已开启，AI 变更工具已禁用")
+			callID, _ := ctx.Value(aiToolCallContextKey{}).(string)
 			emit(map[string]any{"step_result": map[string]string{
-				"name": def.Name, "status": "锁定", "detail": "危险操作锁定已开启", "output": "",
+				"id": callID, "name": def.Name, "status": "锁定", "detail": "危险操作锁定已开启", "output": "",
 			}})
 			return "", err
 		}
 	}
 	// M60：RBAC 工具权限预检——无权限显性标「无权限」而不是混进普通失败
 	// （工具注入期已预过滤无权限工具，此处兜底节点范围/权限点校验；权限档位不影响 RBAC 授权）
-	if err := rbac.CheckTool(ctx, def.Module, def.Risk, args); err != nil {
+	if err := checkChatTool(ctx, def, args); err != nil {
 		s.auditOperation(ctx, def, args, "", err.Error(), false, "denied")
 		return "", fmt.Errorf("%w：%v。请联系管理员在「角色管理」开通对应权限；聊天权限档位不影响此限制", errAIPermDenied, err)
 	}
@@ -557,6 +583,10 @@ func (s *AIService) governToolCall(
 		}
 		s.pendingAsks.Delete(id)
 		switch {
+		case ctx.Err() != nil:
+			emit(map[string]any{"ask_result": map[string]any{"id": id, "approved": false, "reason": "interrupted"}})
+			s.auditOperation(ctx, def, args, "", "会话停止，操作已取消", false, "interrupted")
+			return "", ctx.Err()
 		case timedOut:
 			emit(map[string]any{"ask_result": map[string]any{"id": id, "approved": false, "reason": "timeout"}})
 			s.auditOperation(ctx, def, args, "", "确认超时（120 秒未响应），操作已取消", false, "timeout")
@@ -592,6 +622,7 @@ func (s *AIService) governToolCall(
 		<-pingDone
 		return "", err
 	}
+	reportToolPhase(ctx, dto.ToolProgress{Phase: "executing"})
 	result, err := def.Fn(ctx, args)
 	close(stopPing)
 	<-pingDone

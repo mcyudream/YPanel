@@ -1,40 +1,71 @@
 <script setup lang="ts">
-import type { AIProvider, AISkill } from '@/api/modules/ai'
+import type { AISkill } from '@/api/modules/ai'
+import type { ChatSettings } from '@/api/modules/aiChat'
 import type { ChatEntry } from '@/store/modules/aiChat'
+import { useI18n } from 'vue-i18n'
 import { skillApi } from '@/api/modules/ai'
-import { aiChatApi } from '@/api/modules/aiChat'
+import { defaultChatSettings } from '@/api/modules/aiChat'
+import { useAiChatStore } from '@/store/modules/aiChat'
 import { chatModelCapabilities, chatWindowPreview, chatWindowShortcuts, maxChatWindow, minChatWindow } from '@/utils/aiContextWindow'
+import { hasChatModel } from '@/utils/aiModelCatalog'
 import ModelSelect from './ModelSelect.vue'
+import ModeSelect from './ModeSelect.vue'
 
 const props = defineProps<{
-  entry: ChatEntry
-  providers: AIProvider[]
+  /** 没有会话时，仅编辑当前账号的本地新会话偏好。 */
+  entry?: ChatEntry
 }>()
 const emit = defineEmits<{
-  saved: [settings: import('@/api/modules/aiChat').ChatSettings, asDefault: boolean]
-  compact: [
-  ]
+  compact: []
 }>()
 const visible = defineModel<boolean>({ default: false })
-const form = ref(structuredClone(toRaw(props.entry.settings)))
+const store = useAiChatStore()
+const { t } = useI18n()
+const toast = useFaToast()
+const isDefault = computed(() => !props.entry)
+const modelLabel = computed(() => t(isDefault.value ? 'aiAssistant.defaultModel' : 'aiAssistant.chatModel'))
+const form = ref<ChatSettings>(defaultChatSettings())
 const skills = ref<AISkill[]>([])
-const asDefault = ref(false)
+const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-watch(visible, async (v) => {
-  if (!v) {
+watch([visible, () => props.entry], async ([open, entry], _, onCleanup) => {
+  if (!open) {
     return
   }
-  form.value = JSON.parse(JSON.stringify(props.entry.settings))
+  let closed = false
+  onCleanup(() => closed = true)
+  loading.value = true
+  skills.value = []
   error.value = ''
   try {
-    skills.value = await skillApi.list()
+    await store.initialize()
+    if (closed || !store.ready) {
+      return
+    }
+    if (!entry) {
+      store.reloadLocalDefaults()
+    }
+    const initial = entry?.settings ?? store.defaults
+    form.value = { ...initial, skills: [...(initial.skills ?? [])] }
+    void skillApi.list().then((rows) => {
+      if (!closed) {
+        skills.value = rows
+      }
+    }).catch(() => {})
   }
-  catch {
-
+  catch (err) {
+    if (!closed) {
+      error.value = err instanceof Error ? err.message : String(err)
+    }
+  }
+  finally {
+    if (!closed) {
+      loading.value = false
+    }
   }
 })
-const capabilities = computed(() => chatModelCapabilities(props.providers, form.value))
+const capabilities = computed(() => chatModelCapabilities(store.providers, form.value))
 const temperatureSupported = computed(() => capabilities.value.temperature === true)
 const budget = computed(() => chatWindowPreview(form.value, capabilities.value))
 const windowSource = computed(() => {
@@ -57,32 +88,59 @@ const budgetError = computed(() => {
   }
   return ''
 })
+const modelError = computed(() => {
+  if (!isDefault.value || loading.value || !store.ready) {
+    return ''
+  }
+  if (form.value.providerId && !hasChatModel(store.providers, form.value)) {
+    return 'aiAssistant.modelUnavailable'
+  }
+  if (form.value.summaryProviderId && !hasChatModel(store.providers, { providerId: form.value.summaryProviderId, model: form.value.summaryModel })) {
+    return 'aiAssistant.summaryModelUnavailable'
+  }
+  return ''
+})
+const canSave = computed(() => store.ready && !loading.value && !saving.value
+  && !props.entry?.sending && props.entry?.status !== 'running' && !budgetError.value && !modelError.value)
 function skill(name: string, checked: boolean) {
   form.value.skills = checked ? [...form.value.skills, name] : form.value.skills.filter(s => s !== name)
 }
 async function save() {
-  if (budgetError.value || saving.value) {
+  if (!canSave.value) {
     return
   }
+  const entry = props.entry
   saving.value = true
+  error.value = ''
   try {
+    const settings = { ...form.value, skills: [...form.value.skills] }
     if (!temperatureSupported.value) {
-      delete form.value.temperature
+      delete settings.temperature
     }
-    if (props.entry.id > 0) {
-      await aiChatApi.update(props.entry.id, { settings: form.value })
+    if (entry) {
+      await store.saveConversationSettings(entry, settings)
     }
-    if (asDefault.value) {
-      await aiChatApi.saveDefaults(form.value)
+    else {
+      store.saveLocalDefaults(settings)
+      toast.success(t('aiAssistant.defaultsSaved'))
     }
     visible.value = false
-    emit('saved', JSON.parse(JSON.stringify(form.value)), asDefault.value)
   }
-  catch (e: any) {
-    error.value = String(e?.message || e)
+  catch (err) {
+    error.value = err instanceof Error ? err.message : String((err as { message?: string } | null)?.message ?? err)
   }
   finally {
     saving.value = false
+  }
+}
+function resetDefaults() {
+  try {
+    store.clearLocalDefaults()
+    visible.value = false
+    toast.success(t('aiAssistant.defaultsCleared'))
+  }
+  catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
   }
 }
 </script>
@@ -90,7 +148,7 @@ async function save() {
 <template>
   <FaModal
     v-model="visible"
-    :title="$t('aiAssistant.settings')"
+    :title="$t(isDefault ? 'aiAssistant.localDefaultsTitle' : 'aiAssistant.settings')"
     class="max-w-3xl! sm:max-h-[80dvh]!"
     content-class="min-h-0!"
     footer-class="shrink-0!"
@@ -98,8 +156,30 @@ async function save() {
     :close-on-press-escape="!saving"
     :close-on-click-overlay="!saving"
   >
-    <div class="text-sm space-y-5">
-      <ModelSelect v-model:provider-id="form.providerId" v-model:model="form.model" :providers="providers" />
+    <p v-if="loading" class="text-sm text-muted-foreground" role="status">
+      {{ $t('common.loading') }}
+    </p>
+    <div v-else-if="store.ready" class="text-sm space-y-5">
+      <p v-if="isDefault" class="text-xs text-muted-foreground leading-relaxed p-3 border rounded-lg bg-muted/20">
+        {{ $t('aiAssistant.localDefaultsHelp') }}
+      </p>
+      <div class="gap-4 grid grid-cols-1 sm:grid-cols-2">
+        <div class="min-w-0 space-y-1.5">
+          <p class="text-xs text-muted-foreground">
+            {{ modelLabel }}
+          </p>
+          <ModelSelect :provider-id="form.providerId" :model="form.model" :providers="store.providers" :label="modelLabel" :disabled="saving" @select="value => Object.assign(form, value)" />
+        </div>
+        <div class="min-w-0 space-y-1.5">
+          <p class="text-xs text-muted-foreground">
+            {{ $t(isDefault ? 'aiAssistant.defaultApproval' : 'aiAssistant.toolApproval') }}
+          </p>
+          <ModeSelect v-model="form.mode" :disabled="saving" />
+          <p v-if="isDefault" class="text-xs text-muted-foreground">
+            {{ $t('aiAssistant.defaultApprovalHelp') }}
+          </p>
+        </div>
+      </div>
       <div class="space-y-2">
         <div class="flex flex-wrap gap-2 items-center">
           <FaButton type="button" size="sm" :variant="budget.automatic ? 'default' : 'outline'" :aria-pressed="budget.automatic" @click="form.contextLimit = 0">
@@ -135,13 +215,19 @@ async function save() {
         <div class="text-xs font-medium mb-2">
           {{ $t('aiAssistant.summaryModel') }}
         </div>
-        <ModelSelect v-model:provider-id="form.summaryProviderId" v-model:model="form.summaryModel" :providers="providers" />
-        <FaButton
-          size="sm" variant="ghost" @click="form.summaryProviderId = 0;
-                                            form.summaryModel = ''"
-        >
-          {{ $t('common.clear') }}
-        </FaButton>
+        <div class="flex flex-wrap gap-1.5 items-center">
+          <ModelSelect
+            :provider-id="form.summaryProviderId" :model="form.summaryModel" :providers="store.providers"
+            :label="$t('aiAssistant.pickSummaryModel')" :disabled="saving"
+            @select="value => { form.summaryProviderId = value.providerId; form.summaryModel = value.model }"
+          />
+          <FaButton
+            size="sm" variant="ghost" :disabled="!form.summaryProviderId || saving"
+            @click="form.summaryProviderId = 0; form.summaryModel = ''"
+          >
+            {{ $t('common.clear') }}
+          </FaButton>
+        </div>
       </div>
       <label class="block space-y-2"><span class="text-xs text-muted-foreground">{{ $t('aiAssistant.prompt') }}</span><textarea v-model="form.systemPrompt" rows="4" class="p-3 outline-none border rounded-xl bg-background w-full focus:border-primary/50" /></label>
       <label v-if="temperatureSupported" class="block space-y-2"><span class="text-xs text-muted-foreground">{{ $t('aiAssistant.temperature') }}</span><FaInput :model-value="form.temperature ?? ''" type="number" min="0" max="2" step="0.1" @update:model-value="v => form.temperature = v === '' ? undefined : Number(v)" /></label>
@@ -153,7 +239,7 @@ async function save() {
           {{ $t('aiAssistant.skills') }}
         </div><label v-for="s in skills.filter(s => s.enabled)" :key="s.name" class="p-3 border rounded-xl flex gap-3 items-center justify-between"><span class="min-w-0"><span>{{ s.name }}</span><span class="text-xs text-muted-foreground mt-1 block">{{ s.description }}</span></span><FaSwitch :model-value="form.skills.includes(s.name)" @update:model-value="v => skill(s.name, !!v)" /></label>
       </div>
-      <div class="p-3 border rounded-xl bg-muted/20 space-y-3">
+      <div v-if="entry" class="p-3 border rounded-xl bg-muted/20 space-y-3">
         <div class="flex items-center justify-between">
           <span class="font-medium">{{ $t('aiAssistant.context') }}</span><FaButton size="sm" variant="outline" :disabled="entry.id <= 0 || entry.status === 'running'" @click="emit('compact')">
             {{ $t('aiAssistant.compact') }}
@@ -168,18 +254,23 @@ async function save() {
           </summary><pre class="text-xs leading-6 mt-2 max-h-64 whitespace-pre-wrap overflow-auto">{{ entry.context?.summary || $t('aiAssistant.noSummary') }}</pre>
         </details>
       </div>
-      <label class="text-xs flex gap-3 items-center justify-between"><span>{{ $t('aiAssistant.saveDefault') }}</span><FaSwitch v-model="asDefault" /></label>
     </div>
     <template #footer>
       <div class="w-full space-y-2">
-        <p v-if="error || budgetError" class="text-xs text-destructive" role="alert">
-          {{ error || $t(budgetError) }}
+        <p v-if="error || (!loading && store.ready && (modelError || budgetError))" class="text-xs text-destructive" role="alert">
+          {{ error || $t(modelError || budgetError) }}
         </p>
-        <div class="flex gap-2 justify-end">
+        <div class="flex flex-wrap gap-2 justify-end">
+          <FaButton
+            v-if="isDefault && store.hasLocalDefaults" variant="ghost" class="mr-auto"
+            :disabled="saving || loading" @click="resetDefaults"
+          >
+            {{ $t('aiAssistant.defaultsReset') }}
+          </FaButton>
           <FaButton variant="outline" :disabled="saving" @click="visible = false">
             {{ $t('common.cancel') }}
           </FaButton>
-          <FaButton :loading="saving" :disabled="saving || entry.status === 'running' || !!budgetError" @click="save">
+          <FaButton :loading="saving" :disabled="!canSave" @click="save">
             {{ $t('common.save') }}
           </FaButton>
         </div>

@@ -76,6 +76,12 @@ func (m *Manager) ImagePull(ctx context.Context, ref string) (string, error) {
 	for {
 		var line pullLine
 		if err := dec.Decode(&line); err != nil {
+			if ctx.Err() != nil {
+				return sb.String(), ctx.Err()
+			}
+			if err != io.EOF {
+				return sb.String(), errs.Wrapc(errs.CodeFileOpFailed, "拉取响应读取失败: "+err.Error())
+			}
 			break
 		}
 		if line.Error != "" {
@@ -138,6 +144,12 @@ func (m *Manager) ImagePullStream(ctx context.Context, ref string, emit func(tex
 	for {
 		var line pullLine
 		if err := dec.Decode(&line); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != io.EOF {
+				return errs.Wrapc(errs.CodeFileOpFailed, "拉取响应读取失败: "+err.Error())
+			}
 			break
 		}
 		if line.Error != "" {
@@ -466,14 +478,14 @@ var containerNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
 
 // ContainerCreateReq 容器创建参数。
 type ContainerCreateReq struct {
-	Name    string   `json:"name"`
-	Image   string   `json:"image"`
-	Cmd     []string `json:"cmd"`
-	Env     []string `json:"env"`
+	Name    string    `json:"name"`
+	Image   string    `json:"image"`
+	Cmd     []string  `json:"cmd"`
+	Env     []string  `json:"env"`
 	Ports   []PortMap `json:"ports"`
-	Mounts  []string `json:"mounts"`
-	Restart string   `json:"restart"`
-	Network string   `json:"network"`
+	Mounts  []string  `json:"mounts"`
+	Restart string    `json:"restart"`
+	Network string    `json:"network"`
 	// M23 扩展（结构化创建表单）
 	Entrypoint []string          `json:"entrypoint"`
 	Workdir    string            `json:"workdir"`

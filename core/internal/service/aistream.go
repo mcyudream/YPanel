@@ -95,6 +95,8 @@ func (e *aiProviderError) failure(fallback string) error {
 	return errWrapAI(fallback + "：" + truncText(maskSensitive(detail), 1500))
 }
 
+type aiSummaryRejected struct{ error }
+
 func (d *aiHTTPDoer) postModel(ctx context.Context, endpoint string, payload any, streaming bool, headers map[string]string) (*http.Response, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -118,9 +120,27 @@ func (d *aiHTTPDoer) postModel(ctx context.Context, endpoint string, payload any
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, errWrapAI(fmt.Sprintf("模型 HTTP %d：%s", resp.StatusCode, maskSensitive(string(raw))))
+		rejection := errWrapAI(fmt.Sprintf("模型 HTTP %d：%s", resp.StatusCode, maskSensitive(string(raw))))
+		if (resp.StatusCode == 400 || resp.StatusCode == 422) && isAISummaryRejection(raw) {
+			return nil, aiSummaryRejected{rejection}
+		}
+		return nil, rejection
 	}
 	return resp, nil
+}
+
+// Only renegotiate explicit parameter errors received before generation.
+func isAISummaryRejection(raw []byte) bool {
+	msg := strings.ToLower(string(raw))
+	if !strings.Contains(msg, "reasoning") || !strings.Contains(msg, "summary") {
+		return false
+	}
+	for _, indication := range []string{"unsupported", "not support", "unknown parameter", "unrecognized", "extra_forbidden", "extra inputs are not permitted"} {
+		if strings.Contains(msg, indication) {
+			return true
+		}
+	}
+	return false
 }
 
 func emitAIChunk(ctx context.Context, cfg llms.CallOptions, reasoning, text string) error {

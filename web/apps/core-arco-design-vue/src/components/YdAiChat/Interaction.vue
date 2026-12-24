@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChatSegment } from '@/api/modules/aiChat'
 import aiApi from '@/api/modules/ai'
+import { nodeOf } from './toolDisplay'
 
 const props = defineProps<{
   segment: ChatSegment
@@ -54,7 +55,7 @@ async function resolve(approved: boolean) {
 <template>
   <div class="mx-auto p-4 border border-amber-500/40 rounded-2xl bg-amber-500/5 max-w-[920px] w-full">
     <div class="text-sm font-medium mb-3 flex gap-2 items-center">
-      <FaIcon :name="segment.type === 'question' ? 'i-lucide:circle-help' : 'i-lucide:shield-alert'" class="text-amber-600" />{{ $t(segment.type === 'question' ? 'aiAssistant.answer' : 'aiAssistant.confirm') }}<span class="text-xs text-muted-foreground font-mono">{{ segment.name }}</span>
+      <FaIcon :name="segment.type === 'question' ? 'i-lucide:circle-help' : 'i-lucide:shield-alert'" class="text-amber-600" />{{ $t(segment.type === 'question' ? 'aiAssistant.answer' : 'aiAssistant.confirm') }}<span class="text-xs text-muted-foreground font-mono">{{ [nodeOf(segment), segment.source || segment.name].filter(Boolean).join(' · ') }}</span>
     </div>
     <template v-if="segment.type === 'question'">
       <div v-for="(q, i) in segment.questions" :key="i" class="mb-3 space-y-2">

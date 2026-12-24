@@ -61,8 +61,8 @@ func rowRendererOf(tool string) func(map[string]any) string {
 		"list_installed_apps": func(m map[string]any) string {
 			return fmt.Sprintf("%s(%s)", strOf(m, "name", "appName"), strOf(m, "project", "composeProject"))
 		},
-		"list_nodes":   func(m map[string]any) string { return strOf(m, "name") },
-		"list_tasks":   func(m map[string]any) string { return strOf(m, "name") },
+		"list_nodes":    func(m map[string]any) string { return strOf(m, "name") },
+		"list_tasks":    func(m map[string]any) string { return strOf(m, "name") },
 		"list_fail2ban": func(m map[string]any) string { return strOf(m, "name", "jail") },
 	}
 	if r, ok := renderers[tool]; ok {
@@ -91,11 +91,11 @@ func isDir(m map[string]any) bool {
 func humanSize(bytes float64) string {
 	switch {
 	case bytes >= 1<<30:
-		return fmt.Sprintf("%.1fGB", bytes/(1<<30))
+		return fmt.Sprintf("%.1f GiB", bytes/(1<<30))
 	case bytes >= 1<<20:
-		return fmt.Sprintf("%.1fMB", bytes/(1<<20))
+		return fmt.Sprintf("%.1f MiB", bytes/(1<<20))
 	case bytes >= 1<<10:
-		return fmt.Sprintf("%.1fKB", bytes/(1<<10))
+		return fmt.Sprintf("%.1f KiB", bytes/(1<<10))
 	default:
 		return fmt.Sprintf("%.0fB", bytes)
 	}
@@ -119,6 +119,12 @@ func toolSummary(def aiToolDef, out string) string {
 	case []any:
 		return renderRows(def, len(data), data, render)
 	case map[string]any:
+		if def.Name == "get_disk_usage" {
+			if total, ok := data["total"].(float64); ok {
+				items, _ := data["items"].([]any)
+				return fmt.Sprintf("%s · %s · %d 个子项", strOf(data, "path"), humanSize(total), len(items))
+			}
+		}
 		total := -1
 		if t, ok := data["total"].(float64); ok {
 			total = int(t)

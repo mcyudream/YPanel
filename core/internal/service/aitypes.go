@@ -1,6 +1,10 @@
 package service
 
-import "time"
+import (
+	"time"
+
+	"github.com/ypanel/shared/dto"
+)
 
 type ChatMessage struct {
 	ID          string           `json:"id"`
@@ -19,19 +23,27 @@ type ChatMessage struct {
 }
 
 type ChatSegment struct {
-	Type      string           `json:"type"`
-	ID        string           `json:"id,omitempty"`
-	Text      string           `json:"text,omitempty"`
-	Name      string           `json:"name,omitempty"`
-	Args      string           `json:"args,omitempty"`
-	Summary   string           `json:"summary,omitempty"`
-	Output    string           `json:"output,omitempty"`
-	OutputID  string           `json:"outputId,omitempty"`
-	Status    string           `json:"status,omitempty"`
-	Risk      string           `json:"risk,omitempty"`
-	AskID     string           `json:"askId,omitempty"`
-	Questions []map[string]any `json:"questions,omitempty"`
-	Done      bool             `json:"done,omitempty"`
+	Module     string            `json:"module,omitempty"`
+	Source     string            `json:"source,omitempty"`
+	NodeID     string            `json:"nodeId,omitempty"`
+	NodeName   string            `json:"nodeName,omitempty"`
+	DurationMS int64             `json:"durationMs,omitempty"`
+	Phases     []string          `json:"phases,omitempty"`
+	Progress   *dto.ToolProgress `json:"progress,omitempty"`
+	View       any               `json:"view,omitempty"`
+	Type       string            `json:"type"`
+	ID         string            `json:"id,omitempty"`
+	Text       string            `json:"text,omitempty"`
+	Name       string            `json:"name,omitempty"`
+	Args       string            `json:"args,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
+	Output     string            `json:"output,omitempty"`
+	OutputID   string            `json:"outputId,omitempty"`
+	Status     string            `json:"status,omitempty"`
+	Risk       string            `json:"risk,omitempty"`
+	AskID      string            `json:"askId,omitempty"`
+	Questions  []map[string]any  `json:"questions,omitempty"`
+	Done       bool              `json:"done,omitempty"`
 }
 
 type ChatAttachment struct {

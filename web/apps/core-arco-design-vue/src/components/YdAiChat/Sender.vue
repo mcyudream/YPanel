@@ -5,6 +5,7 @@ const props = defineProps<{
   loading?: boolean
   sending?: boolean
   disabled?: boolean
+  sendDisabled?: boolean
   uploads?: DraftAttachment[]
   vision?: boolean
 }>()
@@ -28,7 +29,7 @@ const fileInput = ref<HTMLInputElement>()
 const textarea = ref<HTMLTextAreaElement>()
 const dragging = ref(false)
 const composing = ref(false)
-const ready = computed(() => !props.loading && !props.sending && !props.disabled && (text.value.trim() || props.uploads?.length) && !props.uploads?.some(u => !u.attachment || u.error) && (props.vision || !props.uploads?.some(u => u.attachment?.kind === 'image')))
+const ready = computed(() => !props.loading && !props.sending && !props.disabled && !props.sendDisabled && (text.value.trim() || props.uploads?.length) && !props.uploads?.some(u => !u.attachment || u.error) && (props.vision || !props.uploads?.some(u => u.attachment?.kind === 'image')))
 function send() {
   if (ready.value) {
     emit('send')
@@ -67,8 +68,8 @@ watch(text, () => nextTick(() => {
 </script>
 
 <template>
-  <div class="px-3 pb-3 pt-2 border-t bg-background/80 shrink-0 sm:px-4" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop">
-    <div class="mx-auto border rounded-2xl bg-background max-w-[920px] w-full shadow-sm transition-colors focus-within:border-primary/50" :class="dragging ? 'border-primary ring-2 ring-primary/20' : ''">
+  <div class="px-3 pb-3 pt-2 bg-background/80 shrink-0 sm:px-4" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="drop">
+    <div class="mx-auto border rounded-2xl bg-background max-w-[920px] w-full shadow-sm transition-colors focus-within:border-blue-500/50 focus-within:shadow-md" :class="dragging ? 'border-primary ring-2 ring-primary/20' : ''">
       <div v-if="dragging" class="text-sm text-primary p-4 text-center">
         {{ $t('aiAssistant.drop') }}
       </div>
@@ -118,7 +119,7 @@ watch(text, () => nextTick(() => {
         </FaButton>
       </div>
     </div>
-    <p class="text-[10px] text-muted-foreground mx-auto mt-1.5 text-center max-w-[920px]">
+    <p v-if="loading" class="text-[10px] text-muted-foreground mx-auto mt-1.5 text-center max-w-[920px]">
       {{ $t('aiAssistant.background') }}
     </p>
   </div>

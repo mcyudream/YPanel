@@ -5,8 +5,10 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/shared/dto"
 )
 
 // aiToolsMonitor 监控告警模块。
@@ -14,7 +16,7 @@ func (s *AIService) aiToolsMonitor(ctx context.Context) []aiToolDef {
 	return []aiToolDef{
 		{
 			Name: "list_alert_rules", Module: aiModMonitor, Risk: aiRiskRead,
-			Desc: "列出告警规则（指标/阈值/通知渠道/静默时段）。input 传 {}。",
+			Desc:       "列出告警规则（指标/阈值/通知渠道/静默时段）。input 传 {}。",
 			Parameters: schObj(map[string]any{}),
 			Fn: func(_ context.Context, _ string) (string, error) {
 				rules := s.alert.ListRules()
@@ -52,11 +54,11 @@ func (s *AIService) aiToolsMonitor(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "query_metrics_history", Module: aiModMonitor, Risk: aiRiskRead,
-			Desc: "查询节点历史监控指标（CPU/内存/磁盘/网络，按采样点返回）。input JSON：{\"seconds\":3600,\"node\":\"local 可选\"}（seconds 回看秒数，默认 3600）",
+			Desc: "查询节点历史监控指标（CPU/内存，按采样点返回）。input JSON：{\"seconds\":3600,\"node\":\"local 可选\"}（seconds 回看秒数，默认 3600）",
 			Parameters: schObj(map[string]any{
 				"seconds": schInt("回看秒数，默认 3600"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机）"),
 			}),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Seconds int    `json:"seconds"`
 					Node    string `json:"node"`
@@ -71,24 +73,24 @@ func (s *AIService) aiToolsMonitor(ctx context.Context) []aiToolDef {
 					p.Node = "local"
 				}
 				rows := s.hist.Query(ctx, p.Seconds, p.Node)
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "samples"})
 				type pt struct {
 					Time string  `json:"time"`
 					CPU  float64 `json:"cpu"`
 					Mem  float64 `json:"mem"`
 				}
 				out := make([]pt, 0, len(rows))
-				for _, r := range rows {
-					out = append(out, pt{Time: r.At.Format("15:04"), CPU: r.Cpu, Mem: r.Mem})
-				}
-				if len(out) > 60 {
-					out = out[len(out)-60:]
+				n := min(len(rows), 60)
+				for i := 0; i < n; i++ {
+					r := rows[i*(len(rows)-1)/max(1, n-1)]
+					out = append(out, pt{Time: r.At.Format(time.RFC3339), CPU: r.Cpu, Mem: r.Mem})
 				}
 				return toolOut(map[string]any{"points": len(out), "items": out})
 			},
 		},
 		{
 			Name: "list_notifications", Module: aiModMonitor, Risk: aiRiskRead,
-			Desc: "查看面板通知（告警/任务/系统事件）与未读数。input 可选 JSON：{\"limit\":20}",
+			Desc:       "查看面板通知（告警/任务/系统事件）与未读数。input 可选 JSON：{\"limit\":20}",
 			Parameters: schObj(map[string]any{"limit": schInt("条数，默认 20")}),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -106,7 +108,7 @@ func (s *AIService) aiToolsMonitor(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "list_login_logs", Module: aiModMonitor, Risk: aiRiskRead,
-			Desc: "查看面板登录日志（时间/IP/账号/成败），安全审计用。input 可选 JSON：{\"limit\":20}",
+			Desc:       "查看面板登录日志（时间/IP/账号/成败），安全审计用。input 可选 JSON：{\"limit\":20}",
 			Parameters: schObj(map[string]any{"limit": schInt("条数，默认 20")}),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -133,7 +135,7 @@ func (s *AIService) aiToolsPanelOps(ctx context.Context) []aiToolDef {
 	return []aiToolDef{
 		{
 			Name: "create_panel_backup", Module: aiModPanel, Risk: aiRiskWrite,
-			Desc: "创建面板备份（配置/数据库打包）。input 传 {}。",
+			Desc:       "创建面板备份（配置/数据库打包）。input 传 {}。",
 			Parameters: schObj(map[string]any{}),
 			Fn: func(_ context.Context, _ string) (string, error) {
 				out, err := s.panelBk.Create(ctx)
@@ -145,7 +147,7 @@ func (s *AIService) aiToolsPanelOps(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "list_panel_backups", Module: aiModPanel, Risk: aiRiskRead,
-			Desc: "列出面板备份文件。input 传 {}。",
+			Desc:       "列出面板备份文件。input 传 {}。",
 			Parameters: schObj(map[string]any{}),
 			Fn: func(_ context.Context, _ string) (string, error) {
 				out, err := s.panelBk.List(ctx)
@@ -157,7 +159,7 @@ func (s *AIService) aiToolsPanelOps(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "delete_panel_backup", Module: aiModPanel, Risk: aiRiskDanger,
-			Desc: "删除面板备份文件（不可恢复，会先向用户确认）。input JSON：{\"file\":\"备份文件名\"}",
+			Desc:       "删除面板备份文件（不可恢复，会先向用户确认）。input JSON：{\"file\":\"备份文件名\"}",
 			Parameters: schObj(map[string]any{"file": schStr("备份文件名")}, "file"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -174,7 +176,7 @@ func (s *AIService) aiToolsPanelOps(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "check_panel_update", Module: aiModPanel, Risk: aiRiskRead,
-			Desc: "检查面板更新（当前版本/最新版本/是否可升级/可用源）。input 传 {}。",
+			Desc:       "检查面板更新（当前版本/最新版本/是否可升级/可用源）。input 传 {}。",
 			Parameters: schObj(map[string]any{}),
 			Fn: func(_ context.Context, _ string) (string, error) {
 				online, err := s.su.CheckOnline(ctx)
@@ -186,7 +188,7 @@ func (s *AIService) aiToolsPanelOps(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "upgrade_panel", Module: aiModPanel, Risk: aiRiskDanger,
-			Desc: "升级面板到最新版本（异步任务：下载校验+应用后自动重启面板、断开所有会话，会先向用户确认；返回任务 ID，用 get_task 跟踪进度）。input JSON：{\"source\":\"源名可省略（默认可用源）\"}",
+			Desc:       "升级面板到最新版本（异步任务：下载校验+应用后自动重启面板、断开所有会话，会先向用户确认；返回任务 ID，用 get_task 跟踪进度）。input JSON：{\"source\":\"源名可省略（默认可用源）\"}",
 			Parameters: schObj(map[string]any{"source": schStr("更新源名，省略则自动")}),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {

@@ -1,5 +1,5 @@
-import api from '../index'
 import { makeNodeApi, withNode } from '../dockerNode'
+import api from '../index'
 
 // M55 容器域节点路由：全部调用自动附当前节点（setDockerNode 切换）
 const napi = makeNodeApi(api)
@@ -47,8 +47,8 @@ export const LabelComposeProject = 'com.docker.compose.project'
 export const LabelComposeService = 'com.docker.compose.service'
 
 export default {
-  list: async () => {
-    const res = await napi.get('api/v1/docker/containers', { silent: true })
+  list: async (options?: { signal?: AbortSignal }) => {
+    const res = await napi.get('api/v1/docker/containers', { ...options, silent: true })
     return res.data as ContainerItem[]
   },
   action: (id: string, action: 'start' | 'stop' | 'restart') => napi.post(`api/v1/docker/containers/${id}/${action}`),

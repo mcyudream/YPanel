@@ -10,7 +10,16 @@ export interface ChatAttachment {
   kind: string
 }
 export interface ChatSegment {
-  type: 'text' | 'tool' | 'question'
+  type: 'text' | 'tool' | 'question' | 'reasoning'
+  module?: string
+  source?: string
+  nodeId?: string
+  nodeName?: string
+  durationMs?: number
+  progress?: { phase: string, detail?: string, completed?: number, total?: number }
+  phases?: string[]
+  view?: unknown
+  answer?: string
   id?: string
   text?: string
   name?: string
@@ -123,7 +132,6 @@ export interface ChatStart {
 }
 export const aiChatApi = {
   defaults: async () => (await api.get('api/v1/ai/chat/defaults', { silent: true })).data as ChatSettings,
-  saveDefaults: (settings: ChatSettings) => api.put('api/v1/ai/chat/defaults', settings),
   start: async (body: ChatStart) => (await api.post('api/v1/ai/chat/start', body, { silent: true })).data as ChatSnapshot,
   stop: (id: number, runId: string) => api.post('api/v1/ai/chat/stop', { conversationId: id, runId }, { silent: true }),
   list: async (params: {

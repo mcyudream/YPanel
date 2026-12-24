@@ -114,7 +114,14 @@ func (a *NodeAPI) Heartbeat(c *gin.Context) {
 
 // CheckAgentUpdate GET /api/v1/nodes/agent-update/check?node=（M54 节点 agent 更新检查）
 func (a *NodeAPI) CheckAgentUpdate(c *gin.Context) {
-	out, err := a.SU.CheckAgentUpdate(c.Request.Context(), c.Query("node"))
+	nodeID := c.Query("node")
+	if nodeID == "" {
+		nodeID = "local"
+	}
+	if !allowAgentUpgradeNode(c, nodeID) {
+		return
+	}
+	out, err := a.SU.CheckAgentUpdate(c.Request.Context(), nodeID)
 	if err != nil {
 		respErr(c, err)
 		return
@@ -129,18 +136,32 @@ func (a *NodeAPI) UpgradeAgent(c *gin.Context) {
 		respErr(c, err)
 		return
 	}
+	nodeID := fmt.Sprint(id)
+	if !allowAgentUpgradeNode(c, nodeID) {
+		return
+	}
 	req, ok := bind[struct {
 		Source string `json:"source"` // 空=自动选源（M69）
 	}](c)
 	if !ok {
 		return
 	}
-	out, err := a.SU.UpgradeAgentTask(fmt.Sprintf("%d", id), req.Source)
+	out, err := a.SU.UpgradeAgentTask(c.Request.Context(), nodeID, req.Source)
 	if err != nil {
 		respErr(c, err)
 		return
 	}
 	respOK(c, out)
+}
+
+// 升级的目标在路径里；NodeScope 中间件根据查询参数作的校验不能替代这里的校验。
+func allowAgentUpgradeNode(c *gin.Context, nodeID string) bool {
+	all, nodeSet := middleware.NodeScopeFromCtx(c)
+	if _, allowed := nodeSet[nodeID]; !all && !allowed {
+		respErr(c, errs.New(errs.CodeForbidden, "error.nodeForbidden", "无该节点的操作权限"))
+		return false
+	}
+	return true
 }
 
 // UpdateAsset PUT /api/v1/nodes/:id/asset（M43 服务器资产）

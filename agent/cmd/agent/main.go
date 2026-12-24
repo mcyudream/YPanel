@@ -1,6 +1,6 @@
 // ypagent 独立分发模式入口（多节点场景）。
 //
-// 两种启动方式：
+// 安装后先执行 ypagent pair --core URL --code CODE [--name node-1]，也兼容原有启动方式：
 //
 //	配对模式（推荐）：ypagent -core http://core:8880 -code ABCD1234 [-name node-1] [-addr 0.0.0.0:9527]
 //	凭据续启：        ypagent [-addr ...]（自动读取 <data>/agent.json）
@@ -24,6 +24,8 @@ import (
 
 var version = "dev"
 
+const defaultAgentAddr = "0.0.0.0:9527"
+
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
@@ -31,14 +33,17 @@ func main() {
 	code := flag.String("code", os.Getenv("YPANEL_PAIR_CODE"), "一次性配对码（配对模式）")
 	name := flag.String("name", os.Getenv("YPANEL_NODE_NAME"), "节点名（配对模式，默认主机名小写）")
 	token := flag.String("token", os.Getenv("YPANEL_AGENT_TOKEN"), "手工 PSK（跳过配对）")
-	addr := flag.String("addr", "0.0.0.0:9527", "监听地址")
+	addr := flag.String("addr", defaultAgentAddr, "监听地址")
 	dataDir := flag.String("data", defaultDataDir(), "数据目录（凭据文件位置）")
 	pairOnly := flag.Bool("pair-only", false, "仅执行配对并保存凭据后退出（供安装脚本使用）")
+	// 环境变量可作为实际默认值，但不能被 -h 的默认值说明输出。
+	flag.Lookup("code").DefValue = ""
+	flag.Lookup("token").DefValue = ""
 	flag.Parse()
 
 	// CLI 子命令（version/info/status/update/uninstall...）；无位置参数时保持原启动流程
 	if flag.NArg() > 0 {
-		if !runSubcommand(version, flag.Args()) {
+		if !runSubcommand(version, *dataDir, *addr, flag.Args()) {
 			fmt.Fprintf(os.Stderr, "未知命令: %s\n\n%s", flag.Arg(0), agentUsageText)
 			os.Exit(2)
 		}
@@ -47,6 +52,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if *token == "" && (*coreURL != "" || *code != "" || *pairOnly) && (*coreURL == "" || *code == "") {
+		slog.Error("配对需同时提供 -core 和 -code；安装后也可执行 ypagent pair --core URL --code CODE")
+		os.Exit(2)
+	}
+	if *pairOnly && *token != "" {
+		slog.Error("-pair-only 不能与手工 PSK 混用，请清除 -token 或 YPANEL_AGENT_TOKEN")
+		os.Exit(2)
+	}
 
 	var cred *pair.Credentials
 	switch {
@@ -58,20 +71,16 @@ func main() {
 		nodeName := *name
 		if nodeName == "" {
 			hostname, _ := os.Hostname()
-			nodeName = lower(hostname)
+			nodeName = pair.DefaultName(hostname)
 		}
-		c, err := pair.Pair(ctx, *coreURL, *code, nodeName, *addr, version)
+		credPath := filepath.Join(*dataDir, "agent.json")
+		c, err := pair.PairAndSave(ctx, credPath, *coreURL, *code, nodeName, *addr, version)
 		if err != nil {
 			slog.Error("配对失败", "err", err)
 			os.Exit(1)
 		}
 		cred = c
-		credPath := filepath.Join(*dataDir, "agent.json")
-		if err := pair.Save(credPath, cred); err != nil {
-			slog.Warn("凭据落盘失败（重启需重新配对）", "err", err)
-		} else {
-			slog.Info("配对成功，凭据已保存", "file", credPath)
-		}
+		slog.Info("配对成功，凭据已保存", "file", credPath)
 		if *pairOnly {
 			// 安装脚本通道：配对落凭据即退出，正式服务由 systemd 无参启动（走已存凭据）
 			slog.Info("pair-only 完成，退出")
@@ -81,7 +90,7 @@ func main() {
 		credPath := filepath.Join(*dataDir, "agent.json")
 		c, err := pair.Load(credPath)
 		if err != nil {
-			slog.Error("缺少启动参数：-core+-code（配对）或 -token；未找到已存凭据", "file", credPath)
+			slog.Error("agent 尚未配对或凭据无效，请执行 ypagent pair --core URL --code CODE；手工 PSK 模式使用 -token", "file", credPath)
 			os.Exit(2)
 		}
 		cred = c

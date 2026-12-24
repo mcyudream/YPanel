@@ -1,18 +1,21 @@
 <script setup lang="ts">
 // 顶栏任务中心：图标（运行中红点）+ 全局弹窗（任务列表 / 日志两态）。
-// 弹窗组件全局唯一（挂在顶栏），任意页面经 useTaskCenterStore 唤起（含直接定位某任务日志）。
+// 经典顶栏或桌面托盘挂载（互斥）；无工具栏时经典布局只挂载弹窗。
 import type { AppTask } from '@/api/modules/task'
-import YdLogViewer from '@/components/YdLogViewer/index.vue'
 import { taskApi } from '@/api/modules/task'
-import { useTaskCenterStore } from '@/store/modules/taskCenter'
+import YdLogViewer from '@/components/YdLogViewer/index.vue'
 import { i18n, tr } from '@/locales'
+import { useTaskCenterStore } from '@/store/modules/taskCenter'
 
 defineOptions({
   name: 'ToolbarTaskCenter',
 })
 
+const props = withDefaults(defineProps<{ showTrigger?: boolean }>(), { showTrigger: true })
 const appSettingsStore = useAppSettingsStore()
 const taskCenter = useTaskCenterStore()
+// 任务中心是全局浮层，不能跟着桌面当前聚焦窗口切换挂载位置。
+provide('fa:modal-container', undefined)
 
 const running = ref(0)
 let badgeTimer: ReturnType<typeof setInterval> | null = null
@@ -66,45 +69,60 @@ async function loadList() {
 // ---------- 弹窗：任务日志 ----------
 const activeTask = ref<AppTask | null>(null)
 const logLoading = ref(false)
-let logTimer: ReturnType<typeof setInterval> | null = null
+let logTimer: ReturnType<typeof setTimeout> | undefined
+let logRequest: AbortController | undefined
 
-async function openLog(id: number) {
-  // 模板的列表/日志切换依赖 store 的 activeTaskId，必须先置值
-  taskCenter.activeTaskId = id
-  await refreshLog(id)
-  if (logTimer) {
-    clearInterval(logTimer)
+function openLog(id: number) {
+  stopLogPolling()
+  if (activeTask.value?.id !== id) {
+    activeTask.value = null
   }
-  logTimer = setInterval(() => {
-    if (activeTask.value?.status === 'running') {
-      void refreshLog(id)
-    }
-    else if (logTimer) {
-      clearInterval(logTimer)
-      logTimer = null
-    }
-  }, 2000)
+  taskCenter.activeTaskId = id
+  void refreshLog(id)
+}
+
+function isCurrentLog(id: number) {
+  return taskCenter.visible && taskCenter.activeTaskId === id
 }
 
 async function refreshLog(id: number) {
+  if (!isCurrentLog(id)) {
+    return
+  }
+  const request = new AbortController()
+  logRequest = request
   logLoading.value = true
   try {
-    activeTask.value = await taskApi.get(id)
+    const task = await taskApi.get(id, request.signal)
+    if (request.signal.aborted || !isCurrentLog(id)) {
+      return
+    }
+    activeTask.value = task
+    if (task.status === 'running') {
+      logTimer = setTimeout(() => {
+        void refreshLog(id)
+      }, 2000)
+    }
   }
   catch (e: any) {
-    useFaToast().error(i18n.global.t('layout.taskCenter.loadFailed'), { description: e?.message })
-    stopLogPolling()
+    if (!request.signal.aborted && isCurrentLog(id)) {
+      useFaToast().error(i18n.global.t('layout.taskCenter.loadFailed'), { description: e?.message })
+    }
   }
   finally {
-    logLoading.value = false
+    if (logRequest === request) {
+      logRequest = undefined
+      logLoading.value = false
+    }
   }
 }
 
 function stopLogPolling() {
-  if (logTimer) {
-    clearInterval(logTimer)
-    logTimer = null
-  }
+  clearTimeout(logTimer)
+  logTimer = undefined
+  logRequest?.abort()
+  logRequest = undefined
+  logLoading.value = false
 }
 
 function backToList() {
@@ -161,13 +179,15 @@ watch(statusFilter, () => {
 })
 watch([page, size], () => loadList())
 
-// 打开弹窗：直接定位日志或进列表；关闭时停止轮询
-watch(() => taskCenter.visible, (v) => {
+// open() 同时更改 visible 和 refreshTick，只用一个 watcher，避免重复读取日志。
+watch([() => taskCenter.visible, () => taskCenter.refreshTick], ([v]) => {
   if (v) {
     if (taskCenter.activeTaskId > 0) {
       void openLog(taskCenter.activeTaskId)
     }
     else {
+      stopLogPolling()
+      activeTask.value = null
       void loadList()
     }
     if (listTimer) {
@@ -188,23 +208,13 @@ watch(() => taskCenter.visible, (v) => {
     taskCenter.activeTaskId = 0
     activeTask.value = null
   }
-})
-
-// 外部（向导等）refreshTick 触发：弹窗开着则刷新
-watch(() => taskCenter.refreshTick, () => {
-  if (taskCenter.visible) {
-    if (taskCenter.activeTaskId > 0) {
-      void openLog(taskCenter.activeTaskId)
-    }
-    else {
-      void loadList()
-    }
-  }
-})
+}, { immediate: true })
 
 onMounted(() => {
-  void refreshBadge()
-  badgeTimer = setInterval(refreshBadge, 8000)
+  if (props.showTrigger) {
+    void refreshBadge()
+    badgeTimer = setInterval(refreshBadge, 8000)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -219,12 +229,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="appSettingsStore.mode === 'pc'" class="flex items-center">
-    <FaButton variant="ghost" size="icon-sm" :title="$t('layout.taskCenter.title')" class="relative!" @click="taskCenter.open()">
+  <div class="flex items-center">
+    <FaButton v-if="showTrigger && appSettingsStore.mode === 'pc'" variant="ghost" size="icon-sm" :title="$t('layout.taskCenter.title')" class="relative!" @click="taskCenter.open()">
       <FaIcon name="i-lucide:list-checks" class="size-4" />
       <span
         v-if="running > 0"
-        class="absolute right-0.5 top-0.5 inline-flex size-2 rounded-full bg-red-500 ring-2 ring-background"
+        class="rounded-full bg-red-500 inline-flex size-2 ring-2 ring-background right-0.5 top-0.5 absolute"
       />
     </FaButton>
 
@@ -233,11 +243,11 @@ onBeforeUnmount(() => {
       v-model="taskCenter.visible"
       :title="taskCenter.activeTaskId > 0 ? $t('layout.taskCenter.taskLog') : $t('layout.taskCenter.title')"
       class="max-w-3xl!"
-      :close-on-click-modal="false"
+      :close-on-click-overlay="false"
     >
       <!-- 列表态 -->
       <div v-if="!taskCenter.activeTaskId" class="flex flex-col gap-3">
-        <div class="flex items-center gap-2">
+        <div class="flex gap-2 items-center">
           <YdSelect
             v-model="statusFilter"
             :options="[
@@ -247,41 +257,57 @@ onBeforeUnmount(() => {
               { label: $t('layout.taskStatus.failed'), value: 'failed' },
             ]"
           />
-          <span class="ml-auto text-xs text-muted-foreground">{{ $t('common.total', { n: total }) }}</span>
+          <span class="text-xs text-muted-foreground ml-auto">{{ $t('common.total', { n: total }) }}</span>
           <FaButton variant="outline" size="sm" @click="clearFinished">
             <FaIcon name="i-lucide:eraser" class="mr-1" /> {{ $t('layout.taskCenter.cleanFinished') }}
           </FaButton>
         </div>
-        <div class="max-h-[55vh] overflow-y-auto rounded-lg border">
-          <table class="w-full text-sm">
-            <thead class="sticky top-0 bg-muted/60 text-left text-xs text-muted-foreground backdrop-blur">
+        <div class="border rounded-lg max-h-[55vh] overflow-y-auto">
+          <table class="text-sm w-full">
+            <thead class="text-xs text-muted-foreground text-left bg-muted/60 top-0 sticky backdrop-blur">
               <tr>
-                <th class="px-3 py-2 font-medium">{{ $t('layout.taskCenter.task') }}</th>
-                <th class="px-3 py-2 font-medium">{{ $t('common.type') }}</th>
-                <th class="px-3 py-2 font-medium">{{ $t('common.status') }}</th>
-                <th class="px-3 py-2 font-medium">{{ $t('layout.taskCenter.createdAt') }}</th>
-                <th class="px-3 py-2 text-right font-medium">{{ $t('common.operation') }}</th>
+                <th class="font-medium px-3 py-2">
+                  {{ $t('layout.taskCenter.task') }}
+                </th>
+                <th class="font-medium px-3 py-2">
+                  {{ $t('common.type') }}
+                </th>
+                <th class="font-medium px-3 py-2">
+                  {{ $t('common.status') }}
+                </th>
+                <th class="font-medium px-3 py-2">
+                  {{ $t('layout.taskCenter.createdAt') }}
+                </th>
+                <th class="font-medium px-3 py-2 text-right">
+                  {{ $t('common.operation') }}
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="t in items" :key="t.id" class="border-t hover:bg-accent/30">
                 <td class="px-3 py-2">
                   <div>{{ t.title }}</div>
-                  <div class="font-mono text-xs text-muted-foreground">{{ t.ref }}</div>
+                  <div class="text-xs text-muted-foreground font-mono">
+                    {{ t.ref }}
+                  </div>
                 </td>
-                <td class="px-3 py-2 text-muted-foreground">{{ typeLabel(t.type) }}</td>
-                <td class="w-20 whitespace-nowrap px-3 py-2">
-                  <span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs" :class="STATUS_CLS[t.status]">
+                <td class="text-muted-foreground px-3 py-2">
+                  {{ typeLabel(t.type) }}
+                </td>
+                <td class="px-3 py-2 w-20 whitespace-nowrap">
+                  <span class="text-xs px-2 py-0.5 rounded-full inline-block whitespace-nowrap" :class="STATUS_CLS[t.status]">
                     {{ statusLabel(t.status) }}
                   </span>
                 </td>
-                <td class="px-3 py-2 text-xs text-muted-foreground">{{ fmtTime(t.createdAt) }}</td>
+                <td class="text-xs text-muted-foreground px-3 py-2">
+                  {{ fmtTime(t.createdAt) }}
+                </td>
                 <td class="px-3 py-2">
-                  <div class="flex justify-end gap-1">
+                  <div class="flex gap-1 justify-end">
                     <FaButton size="sm" variant="ghost" @click="openLog(t.id)">
                       {{ $t('layout.taskCenter.log') }}
-                      <span v-if="t.status === 'running'" class="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-blue-500" />
-                      <span v-else-if="t.status === 'failed'" class="ml-1 inline-block size-1.5 rounded-full bg-red-500" />
+                      <span v-if="t.status === 'running'" class="ml-1 rounded-full bg-blue-500 size-1.5 inline-block animate-pulse" />
+                      <span v-else-if="t.status === 'failed'" class="ml-1 rounded-full bg-red-500 size-1.5 inline-block" />
                     </FaButton>
                     <FaButton v-if="t.status !== 'running'" size="sm" variant="ghost" class="text-red-500!" @click="removeTask(t)">
                       {{ $t('common.delete') }}
@@ -290,7 +316,7 @@ onBeforeUnmount(() => {
                 </td>
               </tr>
               <tr v-if="!items.length && !listLoading">
-                <td colspan="5" class="px-3 py-10 text-center text-muted-foreground">
+                <td colspan="5" class="text-muted-foreground px-3 py-10 text-center">
                   {{ $t('layout.taskCenter.empty') }}
                 </td>
               </tr>
@@ -298,26 +324,26 @@ onBeforeUnmount(() => {
           </table>
         </div>
         <div v-if="total > size" class="flex justify-end">
-          <FaPagination v-model:page="page" v-model:size="size" :total="total" :layout="'pager, ->, jumper'" @page-change="loadList" @size-change="loadList" />
+          <FaPagination v-model:page="page" v-model:size="size" :total="total" layout="pager, ->, jumper" @page-change="loadList" @size-change="loadList" />
         </div>
       </div>
 
       <!-- 日志态 -->
       <div v-else-if="activeTask" class="flex flex-col gap-3">
-        <div class="flex items-center gap-3 text-sm">
+        <div class="text-sm flex gap-3 items-center">
           <FaButton variant="outline" size="sm" @click="backToList">
             <FaIcon name="i-lucide:arrow-left" class="mr-1" /> {{ $t('common.back') }}
           </FaButton>
-          <span class="truncate font-medium">{{ activeTask.title }}</span>
-          <span class="rounded-full px-2 py-0.5 text-xs" :class="STATUS_CLS[activeTask.status]">
+          <span class="font-medium truncate">{{ activeTask.title }}</span>
+          <span class="text-xs px-2 py-0.5 rounded-full" :class="STATUS_CLS[activeTask.status]">
             {{ statusLabel(activeTask.status) }}
           </span>
-          <span class="ml-auto text-xs text-muted-foreground">{{ typeLabel(activeTask.type) }} · {{ fmtTime(activeTask.createdAt) }}</span>
-          <span v-if="activeTask.status === 'running'" class="inline-flex items-center gap-1 text-xs text-blue-500">
-            <span class="inline-block size-1.5 animate-pulse rounded-full bg-blue-500" /> {{ $t('layout.taskCenter.live') }}
+          <span class="text-xs text-muted-foreground ml-auto">{{ typeLabel(activeTask.type) }} · {{ fmtTime(activeTask.createdAt) }}</span>
+          <span v-if="activeTask.status === 'running'" class="text-xs text-blue-500 inline-flex gap-1 items-center">
+            <span class="rounded-full bg-blue-500 size-1.5 inline-block animate-pulse" /> {{ $t('layout.taskCenter.live') }}
           </span>
         </div>
-        <div v-if="activeTask.error" class="rounded-md border border-red-500/30 bg-red-500/5 p-2 text-xs text-red-500">
+        <div v-if="activeTask.error" class="text-xs text-red-500 p-2 border border-red-500/30 rounded-md bg-red-500/5">
           {{ activeTask.error }}
         </div>
         <YdLogViewer :logs="activeTask.logText" height="50vh" :loading="logLoading" />

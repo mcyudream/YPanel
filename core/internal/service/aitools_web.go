@@ -1,16 +1,20 @@
 // aitools_web.go AI 联网查询工具（M33）：web_search（Bing 搜索结果抓取）+ fetch_url（网页正文提取）。
-// 出站复用 fileext 的 checkPublicHost 逐跳 SSRF 防护（拒绝内网/保留地址）。
+// 出站逐跳校验目标，并固定通过校验的 IP。
 package service
 
 import (
 	"context"
 	"fmt"
 	"html"
+	"io"
+	"net"
 	"net/http"
-	"regexp"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ypanel/shared/dto"
 )
 
 var (
@@ -20,9 +24,44 @@ var (
 	anyTagRe      = regexp.MustCompile(`<[^>]+>`)
 )
 
-// webLookupClient 联网查询专用 HTTP 客户端（超时 + UA；SSRF 由 checkPublicHost 逐跳校验）。
+// Dial the same public addresses that were checked, including on redirects.
 func webLookupClient() *http.Client {
-	return &http.Client{Timeout: 20 * time.Second}
+	transport := &http.Transport{}
+	dialer := net.Dialer{Timeout: 8 * time.Second}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		for _, ip := range ips {
+			if !aiPublicIP(ip) {
+				return nil, fmt.Errorf("该网址解析到非公网地址")
+			}
+		}
+		err = fmt.Errorf("无法连接到该网址")
+		for _, ip := range ips {
+			var conn net.Conn
+			conn, err = dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+		}
+		return nil, err
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   20 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 4 || req.URL.User != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+				return fmt.Errorf("网页重定向无效")
+			}
+			return nil
+		},
+	}
 }
 
 func stripTags(s string) string {
@@ -41,7 +80,7 @@ func (s *AIService) aiToolsWeb(ctx context.Context) []aiToolDef {
 			Parameters: schObj(map[string]any{
 				"query": schStr("搜索关键词（可用引号精确匹配）"), "limit": schInt("结果条数，默认 8 上限 15"),
 			}, "query"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Query string `json:"query"`
 					Limit int    `json:"limit"`
@@ -55,13 +94,15 @@ func (s *AIService) aiToolsWeb(ctx context.Context) []aiToolDef {
 				if p.Limit < 1 || p.Limit > 15 {
 					p.Limit = 8
 				}
-				req, err := http.NewRequest(http.MethodGet, "https://cn.bing.com/search?q="+urlQueryEscape(p.Query)+"&count="+fmt.Sprint(p.Limit), nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://cn.bing.com/search?q="+urlQueryEscape(p.Query)+"&count="+fmt.Sprint(p.Limit), nil)
 				if err != nil {
 					return "", err
 				}
 				req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 				req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-				resp, err := webLookupClient().Do(req)
+				client := webLookupClient()
+				defer client.CloseIdleConnections()
+				resp, err := client.Do(req)
 				if err != nil {
 					return "", fmt.Errorf("搜索请求失败（检查面板机外网连通）: %w", err)
 				}
@@ -69,18 +110,11 @@ func (s *AIService) aiToolsWeb(ctx context.Context) []aiToolDef {
 				if resp.StatusCode != http.StatusOK {
 					return "", fmt.Errorf("搜索返回 HTTP %d", resp.StatusCode)
 				}
-				buf := make([]byte, 0, 1<<20)
-				tmp := make([]byte, 32*1024)
-				for {
-					n, rerr := resp.Body.Read(tmp)
-					buf = append(buf, tmp[:n]...)
-					if rerr != nil {
-						break
-					}
-					if len(buf) > 3<<20 {
-						break
-					}
+				buf, err := io.ReadAll(io.LimitReader(resp.Body, 3<<20))
+				if err != nil {
+					return "", err
 				}
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "parse"})
 				page := string(buf)
 				titles := wsTitleRe.FindAllStringSubmatch(page, -1)
 				snips := wsSnipRe.FindAllStringSubmatch(page, -1)
@@ -88,7 +122,9 @@ func (s *AIService) aiToolsWeb(ctx context.Context) []aiToolDef {
 					return "未获取到搜索结果（页面结构变化或被限流），可稍后重试或用 fetch_url 直接抓取已知文档地址", nil
 				}
 				type item struct {
-					Title, URL, Snip string
+					Title string `json:"title"`
+					URL   string `json:"url"`
+					Snip  string `json:"snippet"`
 				}
 				items := make([]item, 0, len(titles))
 				for i, t := range titles {
@@ -107,20 +143,16 @@ func (s *AIService) aiToolsWeb(ctx context.Context) []aiToolDef {
 				if len(items) == 0 {
 					return "未解析到有效结果", nil
 				}
-				lines := make([]string, 0, len(items))
-				for i, it := range items {
-					lines = append(lines, fmt.Sprintf("%d. %s\n   %s\n   %s", i+1, it.Title, it.URL, it.Snip))
-				}
-				return strings.Join(lines, "\n"), nil
+				return toolOut(map[string]any{"items": items, "total": len(items)})
 			},
 		},
 		{
 			Name: "fetch_url", Module: aiModWeb, Risk: aiRiskRead,
-			Desc: "抓取网页并提取正文纯文本（查文档页面/报错页/issue 内容；仅 http/https 且拒绝内网地址）。input JSON：{\"url\":\"https://...\",\"maxChars\":8000}",
+			Desc: "抓取网页并提取纯文本，返回最终 url 和 content（仅 HTTP/HTTPS 公网地址）。input JSON：{\"url\":\"https://...\",\"maxChars\":8000}",
 			Parameters: schObj(map[string]any{
 				"url": schStr("完整网页地址"), "maxChars": schInt("返回正文上限字符，默认 8000"),
 			}, "url"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					URL      string `json:"url"`
 					MaxChars int    `json:"maxChars"`
@@ -132,20 +164,20 @@ func (s *AIService) aiToolsWeb(ctx context.Context) []aiToolDef {
 					return "", fmt.Errorf("仅支持 http/https")
 				}
 				// SSRF 防护：目标主机必须解析到公网（拒绝内网/回环/保留地址）
-				if u, perr := url.Parse(p.URL); perr != nil || u.Hostname() == "" {
+				if u, perr := url.Parse(p.URL); perr != nil || u.Hostname() == "" || u.User != nil {
 					return "", fmt.Errorf("URL 不合法")
-				} else if err := checkPublicHost(u.Hostname()); err != nil {
-					return "", err
 				}
 				if p.MaxChars < 500 || p.MaxChars > 20000 {
 					p.MaxChars = 8000
 				}
-				req, err := http.NewRequest(http.MethodGet, p.URL, nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.URL, nil)
 				if err != nil {
 					return "", err
 				}
 				req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
-				resp, err := webLookupClient().Do(req)
+				client := webLookupClient()
+				defer client.CloseIdleConnections()
+				resp, err := client.Do(req)
 				if err != nil {
 					return "", fmt.Errorf("抓取失败: %w", err)
 				}
@@ -153,20 +185,13 @@ func (s *AIService) aiToolsWeb(ctx context.Context) []aiToolDef {
 				if resp.StatusCode != http.StatusOK {
 					return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 				}
-				buf := make([]byte, 0, p.MaxChars*4)
-				tmp := make([]byte, 32*1024)
-				for {
-					n, rerr := resp.Body.Read(tmp)
-					buf = append(buf, tmp[:n]...)
-					if rerr != nil {
-						break
-					}
-					if len(buf) > 2<<20 {
-						break
-					}
+				buf, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+				if err != nil {
+					return "", err
 				}
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "parse"})
 				text := stripTags(string(buf))
-				return truncText(text, p.MaxChars), nil
+				return toolOut(map[string]string{"content": truncText(text, p.MaxChars), "url": resp.Request.URL.String()})
 			},
 		},
 	}

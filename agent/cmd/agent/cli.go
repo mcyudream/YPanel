@@ -30,6 +30,8 @@ const (
 const agentUsageText = `YPanel Agent CLI
 用法:
   ypagent                            启动 agent（默认；配对: -core -code [-name] [-pair-only]，手工 PSK: -token）
+  ypagent pair --core URL --code CODE [--name NAME] [--addr HOST:PORT] [--data DIR] [--no-start]
+                                     配对并保存凭据，随后启动/重启已安装的服务（--no-start 仅保存）
   ypagent version                    查看版本
   ypagent info                       节点信息：版本/节点名/core 地址/凭据/服务状态/core 可达性
   ypagent status                     查看服务状态
@@ -41,18 +43,18 @@ const agentUsageText = `YPanel Agent CLI
 
 // runSubcommand 处理 CLI 子命令，返回是否已处理（false = 未知命令）。
 // args 为 flag.Parse() 之后的全部位置参数（args[0] 是子命令）。
-func runSubcommand(version string, args []string) bool {
-	dataDir := defaultDataDir()
-	if v := os.Getenv("YPANEL_AGENT_DATA"); v != "" {
-		dataDir = v
-	}
+func runSubcommand(version, dataDir, listenAddr string, args []string) bool {
 	switch args[0] {
+	case "pair":
+		agentPair(version, dataDir, listenAddr, args[1:])
+	case "help":
+		fmt.Print(agentUsageText)
 	case "version":
 		fmt.Println("YPanel Agent", version)
 	case "info":
 		agentInfo(version, dataDir)
 	case "status":
-		agentServiceStatus()
+		agentServiceStatus(dataDir)
 	case "start", "stop", "restart":
 		agentServiceAction(args[0])
 	case "update":
@@ -128,11 +130,18 @@ func unitState(unit string) (state, enabled string) {
 func agentInfo(version, dataDir string) {
 	fmt.Println("YPanel Agent", version)
 	hostname, _ := os.Hostname()
-	fmt.Printf("本机节点名: %s\n", lower(hostname))
+	fmt.Printf("主机名:     %s\n", hostname)
 	cred, err := pair.Load(filepath.Join(dataDir, "agent.json"))
 	if err != nil {
-		fmt.Println("配对凭据:   未找到（未配对或 -data 指向他处）")
+		if os.IsNotExist(err) {
+			fmt.Println("配对状态:   待配对（未找到配对凭据）")
+		} else {
+			fmt.Println("配对状态:   凭据无法读取或内容无效，请检查数据目录与文件权限")
+		}
+		fmt.Printf("凭据路径:   %s\n", filepath.Join(dataDir, "agent.json"))
+		fmt.Println("下一步:     ypagent pair --core http://面板地址:8880 --code 配对码 [--name node-1]")
 	} else {
+		fmt.Println("配对状态:   已配对")
 		fmt.Printf("节点名:     %s\n", cred.Name)
 		fmt.Printf("core 地址:  %s\n", cred.CoreURL)
 		if cred.CoreURL != "" {
@@ -161,10 +170,13 @@ func probeCore(coreURL string) string {
 
 // ---- 服务管理（systemd 封装） ----
 
-func agentServiceStatus() {
+func agentServiceStatus(dataDir string) {
 	requireLinux("ypagent status")
 	state, enabled := unitState(agentUnit)
 	fmt.Printf("节点 agent %s: %s (%s)\n", agentUnit, state, enabled)
+	if _, err := pair.Load(filepath.Join(dataDir, "agent.json")); os.IsNotExist(err) {
+		fmt.Println("配对状态: 待配对；请执行 ypagent pair --core URL --code CODE")
+	}
 	fmt.Println("日志: journalctl -u " + agentUnit + " -f")
 }
 
@@ -263,6 +275,8 @@ func agentUninstall(rest []string) {
 	}
 	_ = exec.Command("systemctl", "disable", "--now", agentUnit).Run()
 	_ = os.Remove("/etc/systemd/system/" + agentUnit + ".service")
+	_ = os.Remove("/etc/systemd/system/" + agentUnit + ".service.d/20-ypanel-pair.conf")
+	_ = os.Remove("/etc/systemd/system/" + agentUnit + ".service.d") // 仅删除空目录，保留其他自定义 drop-in。
 	_ = exec.Command("systemctl", "daemon-reload").Run()
 	if err := os.RemoveAll(agentInstallDir); err != nil {
 		fail("删除 " + agentInstallDir + " 失败: " + err.Error())

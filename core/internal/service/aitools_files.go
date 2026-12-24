@@ -21,7 +21,7 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 			}),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
-					Node string `json:"node"`
+					Node   string `json:"node"`
 					Path   string `json:"path"`
 					Search string `json:"search"`
 				}](input)
@@ -36,6 +36,7 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 				if err != nil {
 					return "", err
 				}
+				reportToolPhase(ctx, dto.ToolProgress{Phase: "filter"})
 				entries := []dto.FileEntry{}
 				if out != nil {
 					entries = out.Entries
@@ -54,11 +55,11 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 			Desc: "按名称在目录树下搜索文件（最多返回 100 条）。input JSON：{\"dir\":\"起始目录\",\"keyword\":\"文件名关键词\"}",
 			Parameters: schObj(map[string]any{
 				"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
-				"dir": schStr("起始目录，默认 /"), "keyword": schStr("文件名关键词"),
+				"dir":  schStr("起始目录，默认 /"), "keyword": schStr("文件名关键词"),
 			}, "keyword"),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
-					Node string `json:"node"`
+					Node    string `json:"node"`
 					Dir     string `json:"dir"`
 					Keyword string `json:"keyword"`
 				}](input)
@@ -83,8 +84,8 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "read_file", Module: aiModFiles, Risk: aiRiskRead,
-			Desc: "读取主机文本文件内容（超长自动截断，二进制文件会提示）。input JSON：{\"path\":\"/etc/hosts\"}",
-			Parameters: schObj(map[string]any{"path": schStr("文件绝对路径")}, "path"),
+			Desc:       "读取主机文本文件内容（超长自动截断，二进制文件会提示）。input JSON：{\"path\":\"/etc/hosts\"}",
+			Parameters: schObj(map[string]any{"node": schStr("目标节点 ID，默认 local"), "path": schStr("文件绝对路径")}, "path"),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Node string `json:"node"`
@@ -132,8 +133,8 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "make_dir", Module: aiModFiles, Risk: aiRiskWrite,
-			Desc: "创建目录（递归）。input JSON：{\"path\":\"/opt/newdir\"}",
-			Parameters: schObj(map[string]any{"path": schStr("目录绝对路径")}, "path"),
+			Desc:       "创建目录（递归）。input JSON：{\"path\":\"/opt/newdir\"}",
+			Parameters: schObj(map[string]any{"node": schStr("目标节点 ID，默认 local"), "path": schStr("目录绝对路径")}, "path"),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					dto.FileMkdirReq
@@ -202,7 +203,7 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 			}, "srcs", "dest"),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
-					Node string `json:"node"`
+					Node string   `json:"node"`
 					Srcs []string `json:"srcs"`
 					Dest string   `json:"dest"`
 				}](input)
@@ -224,7 +225,7 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 			Name: "decompress_file", Module: aiModFiles, Risk: aiRiskWrite,
 			Desc: "解压 tar.gz/zip 等压缩包到目标目录。input JSON：{\"archive\":\"压缩包路径\",\"destDir\":\"目标目录\"}",
 			Parameters: schObj(map[string]any{
-				"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
+				"node":    schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
 				"archive": schStr("压缩包绝对路径"), "destDir": schStr("解压目标目录"),
 			}, "archive", "destDir"),
 			Fn: func(ctx context.Context, input string) (string, error) {
@@ -268,7 +269,7 @@ func (s *AIService) aiToolsFiles(ctx context.Context) []aiToolDef {
 			Name: "delete_paths", Module: aiModFiles, Risk: aiRiskDanger,
 			Desc: "删除文件/目录（目录递归删除，不可恢复，会先向用户确认）。input JSON：{\"paths\":[\"/path/a\",\"/path/b\"]}",
 			Parameters: schObj(map[string]any{
-				"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
+				"node":  schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),
 				"paths": schArr("要删除的绝对路径列表", schStr("绝对路径")),
 			}, "paths"),
 			Fn: func(ctx context.Context, input string) (string, error) {

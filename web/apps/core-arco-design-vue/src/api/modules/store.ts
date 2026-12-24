@@ -3,10 +3,14 @@ import api from '../index'
 // 应用图标展示地址。<img> 带不上 Authorization 头，本面板图标接口（相对路径）统一拼 ?token=
 // （与 auth 中间件的 query 兼容及 file.downloadURL 先例一致）；外部 http(s) 图标原样返回，避免向第三方带 token。
 export function appIconSrc(url: string | undefined | null) {
-  if (!url) return ''
-  if (/^https?:\/\//i.test(url)) return url
+  if (!url) {
+    return ''
+  }
+  if (/^https?:\/\//i.test(url)) {
+    return url
+  }
   const token = useAppAccountStore().token
-  return url + (url.includes('?') ? '&' : '?') + `token=${encodeURIComponent(token)}`
+  return `${url + (url.includes('?') ? '&' : '?')}token=${encodeURIComponent(token)}`
 }
 
 export interface StoreFormValue { label: string, value: string }
@@ -91,6 +95,11 @@ export interface StoreInstall {
   nodeId?: string
   remark: string
   createdAt: string
+}
+
+export interface StoreInstallMetadata extends StoreInstall {
+  appName: string
+  iconUrl: string
 }
 
 export interface StoreInstallInfo {
@@ -211,6 +220,11 @@ export const storeApi = {
   installed: async () => {
     const res = await api.get('api/v1/store/installed', { silent: true })
     return res.data as StoreInstallInfo[]
+  },
+  installedMetadata: async (node = 'local', options?: { signal?: AbortSignal }) => {
+    const query = new URLSearchParams({ view: 'metadata', node })
+    const res = await api.get(`api/v1/store/installed?${query}`, { ...options, silent: true })
+    return res.data as StoreInstallMetadata[]
   },
   upgrade: async (project: string, nodeId = 'local') => {
     const query = new URLSearchParams({ nodeId })

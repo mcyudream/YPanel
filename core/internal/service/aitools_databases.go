@@ -13,7 +13,7 @@ func (s *AIService) aiToolsDatabases(ctx context.Context) []aiToolDef {
 	return []aiToolDef{
 		{
 			Name: "list_database_instances", Module: aiModDB, Risk: aiRiskRead,
-			Desc: "列出面板管理的数据库实例（MySQL/PG/Redis/Mongo，分页/搜索）。input 可选 JSON：{\"search\":\"名称/类型/备注关键词\"}。返回 {total,items}；实例 id 用于本模块其他工具。",
+			Desc:       "列出面板管理的数据库实例（MySQL/PG/Redis/Mongo，分页/搜索）。input 可选 JSON：{\"search\":\"名称/类型/备注关键词\"}。返回 {total,items}；实例 id 用于本模块其他工具。",
 			Parameters: schObj(map[string]any{"search": schStr("名称/类型/备注关键词")}),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -37,7 +37,7 @@ func (s *AIService) aiToolsDatabases(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "list_databases", Module: aiModDB, Risk: aiRiskRead,
-			Desc: "列出实例下的数据库/键空间。input JSON：{\"instanceId\":1}",
+			Desc:       "列出实例下的数据库/键空间。input JSON：{\"instanceId\":1}",
 			Parameters: schObj(map[string]any{"instanceId": schInt("实例 ID")}, "instanceId"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -77,11 +77,11 @@ func (s *AIService) aiToolsDatabases(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "query_database", Module: aiModDB, Risk: aiRiskRead,
-			Desc: "对实例执行只读 SQL（仅 SELECT/SHOW/DESC/EXPLAIN 白名单，最多返回 40 行）。Redis 用 key 模式浏览不适用本工具。input JSON：{\"instanceId\":1,\"database\":\"库名\",\"sql\":\"SELECT ...\"}",
+			Desc: "对实例执行只读 SQL（仅 SELECT/SHOW/DESC/EXPLAIN 白名单，返回 columns、rows（最多 40 行）、total 和 elapsed，敏感列脱敏）。Redis 用 key 模式浏览不适用本工具。input JSON：{\"instanceId\":1,\"database\":\"库名\",\"sql\":\"SELECT ...\"}",
 			Parameters: schObj(map[string]any{
 				"instanceId": schInt("实例 ID"), "database": schStr("库名"), "sql": schStr("只读 SQL"),
 			}, "instanceId", "database", "sql"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					InstanceID uint   `json:"instanceId"`
 					Database   string `json:"database"`
@@ -95,7 +95,7 @@ func (s *AIService) aiToolsDatabases(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "list_db_users", Module: aiModDB, Risk: aiRiskRead,
-			Desc: "列出实例的数据库账号。input JSON：{\"instanceId\":1}",
+			Desc:       "列出实例的数据库账号。input JSON：{\"instanceId\":1}",
 			Parameters: schObj(map[string]any{"instanceId": schInt("实例 ID")}, "instanceId"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -164,9 +164,9 @@ func (s *AIService) aiToolsDatabases(ctx context.Context) []aiToolDef {
 			}, "instanceId", "db", "table", "values"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
-					InstanceID uint          `json:"instanceId"`
-					DB         string        `json:"db"`
-					Table      string        `json:"table"`
+					InstanceID uint           `json:"instanceId"`
+					DB         string         `json:"db"`
+					Table      string         `json:"table"`
 					Values     map[string]any `json:"values"`
 				}](input)
 				if err != nil {

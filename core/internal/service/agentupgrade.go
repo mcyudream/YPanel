@@ -8,9 +8,11 @@ package service
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -20,125 +22,239 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ypanel/core/internal/agentclient"
+	"github.com/ypanel/core/internal/model"
 	"github.com/ypanel/shared/dto"
-	"github.com/ypanel/shared/release"
 	"github.com/ypanel/shared/errs"
+	"github.com/ypanel/shared/release"
 )
 
 // 节点 agent 固定安装位（与 deploy/quick_start.sh 节点模式一致）。
 const (
-	nodeAgentDir     = "/opt/ypagent"
 	nodeAgentBin     = "/opt/ypagent/ypagent"
 	nodeAgentUpdates = "/opt/ypagent/updates"
 	nodeAgentService = "ypagent"
 	agentUpdTimeout  = 1800 // 下载+推送+切换总超时（秒）
+	taskAgentUpgrade = "agent-upgrade"
 )
 
 // AgentUpgradePlan 节点 agent 更新检查结果。
 type AgentUpgradePlan struct {
-	NodeID      string `json:"nodeId"`
-	AgentVer    string `json:"agentVersion"`
-	Latest      string `json:"latest,omitempty"`
-	Updatable   bool   `json:"updatable"`
-	Reason      string `json:"reason,omitempty"`
+	NodeID    string               `json:"nodeId"`
+	AgentVer  string               `json:"agentVersion"`
+	Arch      string               `json:"arch"`
+	Latest    string               `json:"latest,omitempty"`
+	Source    string               `json:"source,omitempty"`
+	Updatable bool                 `json:"updatable"`
+	Reason    string               `json:"reason,omitempty"`
+	Sources   []AgentUpgradeSource `json:"sources"`
 }
 
-// CheckAgentUpdate 检查指定节点 agent 是否有可用更新。
-func (s *SelfUpdateService) CheckAgentUpdate(ctx context.Context, nodeId string) (*AgentUpgradePlan, error) {
-	nodeId = normalizeNodeID(nodeId)
-	if nodeId == "local" {
-		return nil, svcBadReq("本机 agent 与面板同进程，随面板自更新升级")
+type AgentUpgradeSource struct {
+	Source    string `json:"source"`
+	Version   string `json:"version,omitempty"`
+	Updatable bool   `json:"updatable"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type agentReleaseCandidate struct {
+	AgentUpgradeSource
+	artifact release.OnlineRelease
+}
+
+func agentUpgradeArch(osName, arch string) (string, error) {
+	if osName != "" && !strings.EqualFold(osName, "linux") {
+		return "", svcBadReq("节点在线升级仅支持 Linux")
 	}
-	plan := &AgentUpgradePlan{NodeID: nodeId}
-	// 节点版本：ListNodes 的 version 字段
-	for _, n := range s.nodes.ListNodes() {
-		if n["id"] == nodeId {
-			plan.AgentVer, _ = n["version"].(string)
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "amd64", "x86_64":
+		return "amd64", nil
+	case "arm64", "aarch64":
+		return "arm64", nil
+	default:
+		return "", svcBadReq("节点架构未知或无发行包，请在节点上核实架构后手动升级")
+	}
+}
+
+func (s *SelfUpdateService) agentUpgradeTarget(ctx context.Context, nodeID string) (model.Node, string, error) {
+	if normalizeNodeID(nodeID) == "local" {
+		return model.Node{}, "", svcBadReq("本机 agent 与面板同进程，请走面板在线更新")
+	}
+	node, err := s.nodes.remoteNodeRecord(ctx, nodeID)
+	if err != nil {
+		return node, "", err
+	}
+	if time.Since(node.LastSeenAt) >= onlineWindow {
+		return node, "", svcBadReq("节点离线，请等待节点上线后重试")
+	}
+	arch, err := agentUpgradeArch(node.OS, node.Arch)
+	return node, arch, err
+}
+
+func assessAgentRelease(rel release.OnlineRelease, current string) agentReleaseCandidate {
+	c := agentReleaseCandidate{
+		AgentUpgradeSource: AgentUpgradeSource{Source: rel.Source, Version: rel.Version},
+		artifact:           rel,
+	}
+	switch {
+	case !rel.Reachable || rel.AssetURL == "" || release.IsDevVersion(rel.Version):
+		c.Reason = "没有可用的目标架构发行包"
+		if rel.Error != "" {
+			c.Reason += "：" + rel.Error
+		}
+	case rel.SumURL == "":
+		c.Reason = "发行包缺少 sha256sums.txt，不能校验"
+	case release.ValidateAssetURL(rel.AssetURL) != nil || release.ValidateAssetURL(rel.SumURL) != nil:
+		c.Reason = "发行包或校验文件地址不受信任"
+	case !release.IsDevVersion(current) && release.CompareVersions(rel.Version, current) <= 0:
+		c.Reason = "更新源的版本不高于节点当前版本"
+	default:
+		c.Updatable = true
+	}
+	return c
+}
+
+func probeAgentReleases(ctx context.Context, arch, current, source string) []agentReleaseCandidate {
+	sources := []string{source}
+	if source == "" {
+		sources = []string{"gitee", "gitlab", "github"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out := make([]agentReleaseCandidate, len(sources))
+	var wg sync.WaitGroup
+	for i, src := range sources {
+		wg.Go(func() {
+			out[i] = assessAgentRelease(release.FetchLatestReleaseForArch(ctx, src, arch), current)
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// 自动选可用制品中的最新版本；同版本才沿用 Gitee > GitLab > GitHub。
+func preferredAgentRelease(candidates []agentReleaseCandidate) (agentReleaseCandidate, bool) {
+	var best agentReleaseCandidate
+	for _, c := range candidates {
+		if c.Updatable && (!best.Updatable || release.CompareVersions(c.Version, best.Version) > 0) {
+			best = c
 		}
 	}
-	if plan.AgentVer == "" {
-		plan.Reason = "节点未上报版本（旧版 agent，升级后恢复）"
-		plan.Updatable = true
-	}
-	chk, err := s.CheckOnline(ctx)
+	return best, best.Updatable
+}
+
+// CheckAgentUpdate 使用实际目标节点的架构和当前版本检查升级来源。
+func (s *SelfUpdateService) CheckAgentUpdate(ctx context.Context, nodeID string) (*AgentUpgradePlan, error) {
+	node, arch, err := s.agentUpgradeTarget(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
-	plan.Latest = chk.Latest
-	if plan.Latest == "" {
-		plan.Reason = "暂无可用 Release（GitHub/Gitee 均不可达）"
-		plan.Updatable = false
-		return plan, nil
+	candidates := probeAgentReleases(ctx, arch, node.Version, "")
+	plan := &AgentUpgradePlan{NodeID: nodeID, AgentVer: node.Version, Arch: arch, Sources: make([]AgentUpgradeSource, 0, len(candidates))}
+	for _, c := range candidates {
+		plan.Sources = append(plan.Sources, c.AgentUpgradeSource)
+		if c.Version != "" && (plan.Latest == "" || release.CompareVersions(c.Version, plan.Latest) > 0) {
+			plan.Latest = c.Version
+		}
 	}
-	if release.IsDevVersion(plan.AgentVer) {
-		plan.Updatable = true
-		return plan, nil
+	if best, ok := preferredAgentRelease(candidates); ok {
+		plan.Source, plan.Latest, plan.Updatable = best.Source, best.Version, true
+	} else {
+		plan.Reason = "没有可用于该节点的较新版本，请查看各更新源状态"
 	}
-	plan.Updatable = release.CompareVersions(plan.AgentVer, plan.Latest) < 0
 	return plan, nil
 }
 
 // UpgradeAgentTask 创建节点 agent 升级任务（返回任务 ID）。
-func (s *SelfUpdateService) UpgradeAgentTask(nodeId, source string) (map[string]any, error) {
-	nodeId = normalizeNodeID(nodeId)
-	if nodeId == "local" {
-		return nil, svcBadReq("本机 agent 与面板同进程，请走面板在线更新")
-	}
-	// M69：source 空=自动选源（同面板口径）
+func (s *SelfUpdateService) UpgradeAgentTask(ctx context.Context, nodeID, source string) (map[string]any, error) {
 	if source != "" && source != "github" && source != "gitee" && source != "gitlab" {
 		return nil, svcBadReq("未知更新源（github|gitee|gitlab，空=自动）")
 	}
 	if s.tasks == nil {
 		return nil, errs.Wrap(errs.ErrBadRequest, "任务服务不可用")
 	}
-	task, err := s.tasks.StartTask("agent-upgrade", "更新节点 agent（node "+nodeId+"）", nodeId+":"+source, time.Duration(agentUpdTimeout)*time.Second,
+	node, _, err := s.agentUpgradeTarget(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	nodeID = fmt.Sprint(node.ID)
+	s.agentUpgradeMu.Lock()
+	defer s.agentUpgradeMu.Unlock()
+	if _, running := s.agentsUpdating[nodeID]; running {
+		return nil, svcBadReq("此节点已有升级任务运行中，请在任务中心查看")
+	}
+	s.agentsUpdating[nodeID] = struct{}{}
+	task, err := s.tasks.StartTask(taskAgentUpgrade, "更新节点 agent（"+node.Name+"）", nodeID, time.Duration(agentUpdTimeout)*time.Second,
 		func(ctx context.Context, logf TaskLogf) error {
-			return s.runAgentUpgrade(ctx, logf, nodeId, source)
+			defer func() {
+				s.agentUpgradeMu.Lock()
+				delete(s.agentsUpdating, nodeID)
+				s.agentUpgradeMu.Unlock()
+			}()
+			return s.runAgentUpgrade(ctx, logf, nodeID, source)
 		})
 	if err != nil {
+		delete(s.agentsUpdating, nodeID)
 		return nil, err
 	}
 	return map[string]any{"taskId": task.ID}, nil
 }
 
 // runAgentUpgrade 任务体：下载校验 → 推送 → detached 切换 → 心跳确认。
-func (s *SelfUpdateService) runAgentUpgrade(ctx context.Context, logf TaskLogf, nodeId, source string) error {
-	// M69：source 空=自动选源
-	if source == "" {
-		auto := release.FetchLatestReleaseAuto(ctx)
-		if !auto.Reachable || auto.AssetURL == "" {
-			return fmt.Errorf("自动选源失败（三源均不可用）: %s", auto.Error)
-		}
-		logf("info", "自动选源：%s", auto.Source)
-		source = auto.Source
-	}
-	// 1) 取 Release 资产（tar 内含 ypagent，与面板同包）；指定源不可达/无资产回落自动选源
-	logf("info", "[1/5] 获取最新 Release（源：%s）…", source)
-	rel := release.FetchLatestRelease(ctx, source)
-	if !rel.Reachable || rel.AssetURL == "" {
-		logf("info", "%s 源不可达（%s），回落自动选源…", source, rel.Error)
-		rel = release.FetchLatestReleaseAuto(ctx)
-	}
-	if !rel.Reachable || rel.AssetURL == "" {
-		return fmt.Errorf("Release 不可用: %s", rel.Error)
-	}
-	if err := release.ValidateAssetURL(rel.AssetURL); err != nil {
+func (s *SelfUpdateService) runAgentUpgrade(ctx context.Context, logf TaskLogf, nodeID, source string) error {
+	node, arch, err := s.agentUpgradeTarget(ctx, nodeID)
+	if err != nil {
 		return err
 	}
-	logf("info", "目标版本 %s（%s）", rel.Version, rel.AssetURL)
+	logf("info", "[1/5] 检查 %s 节点的发行包（更新源：%s）…", arch, mapStr(source != "", source, "自动"))
+	candidates := probeAgentReleases(ctx, arch, node.Version, source)
+	best, ok := preferredAgentRelease(candidates)
+	if !ok {
+		for _, c := range candidates {
+			logf("info", "%s：%s", c.Source, c.Reason)
+		}
+		if source != "" {
+			return fmt.Errorf("%s 更新不可用：%s", source, candidates[0].Reason)
+		}
+		return fmt.Errorf("没有可用于该节点的较新版本，请检查各更新源日志")
+	}
+	rel := best.artifact
+	logf("info", "目标版本 %s（%s / %s）", rel.Version, rel.Source, arch)
+	switchStarted, err := stageAgentUpgrade(ctx, logf, node, arch, rel)
+	if err != nil {
+		return err
+	}
+	// 心跳 30s 间隔；重启后首个心跳带新版本。
+	logf("info", "[5/5] 等待节点心跳确认（最长 90s）…")
+	return s.awaitAgentUpgrade(ctx, logf, nodeID, rel.Version, switchStarted, 6*time.Second, 90*time.Second)
+}
+
+// stageAgentUpgrade 使用已通过选源预检的制品，返回发起切换时间，供后续确认心跳新鲜度。
+func stageAgentUpgrade(ctx context.Context, logf TaskLogf, node model.Node, arch string, rel release.OnlineRelease) (time.Time, error) {
+	ac := agentclient.New(node.Addr, node.Token)
+	// 不向未由标准 systemd 单元运行的节点写新文件（旧手装路径会重启到旧版本）。
+	preflight := fmt.Sprintf(`set -e
+pid=$(systemctl show -p MainPID --value %s.service)
+if [ -z "$pid" ] || [ "$pid" = 0 ]; then echo 'ypagent.service 未运行'; exit 1; fi
+actual=$(readlink "/proc/$pid/exe")
+if [ "$actual" != '%s' ]; then printf '非标准 ypagent 路径：%%s\n' "$actual"; exit 1; fi
+`, nodeAgentService, nodeAgentBin)
+	if err := execAgentUpgrade(ctx, ac, preflight, "节点升级预检失败", ""); err != nil {
+		return time.Time{}, err
+	}
 
 	// 2) core 侧下载 + sha256 校验 + 解出 ypagent
 	logf("info", "[2/5] 下载并校验…")
 	tmpDir, err := os.MkdirTemp("", "yp-agent-upd-")
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	// 保留 Release 资产原始文件名（sha256sums.txt 条目按文件名匹配，写死名会对不上）
-	assetName := rel.AssetURL[strings.LastIndex(rel.AssetURL, "/")+1:]
+	// 与发行包和 sha256sums.txt 的目标架构条目一致，即使下载链接带查询参数。
+	assetName := "ypanel-linux-" + arch + ".tar.gz"
 	tarPath := filepath.Join(tmpDir, assetName)
 	plog := NewProgressLogger(logf, 2*time.Second)
 	var lastDone int64
@@ -158,25 +274,25 @@ func (s *SelfUpdateService) runAgentUpgrade(ctx context.Context, logf TaskLogf, 
 		lastDone, last = done, time.Now()
 	})
 	if err != nil {
-		return fmt.Errorf("下载失败: %w", err)
+		return time.Time{}, fmt.Errorf("下载失败: %w", err)
 	}
 	if fi, ferr := os.Stat(tarPath); ferr == nil {
 		logf("info", "下载完成 %.1f MB（用时 %s）", float64(fi.Size())/1048576, time.Since(dlStart).Round(time.Second))
 	}
-	if rel.SumURL != "" {
-		sumPath := filepath.Join(tmpDir, "sha256sums.txt")
-		if err := httpDownload(ctx, rel.SumURL, sumPath, nil); err == nil {
-			if err := verifySha256File(tarPath, sumPath); err != nil {
-				return fmt.Errorf("sha256 校验失败: %w", err)
-			}
-			logf("info", "tar sha256 校验通过")
-		} else {
-			logf("info", "sha256sums.txt 获取失败，跳过整包校验")
-		}
+	sumPath := filepath.Join(tmpDir, "sha256sums.txt")
+	if err := httpDownload(ctx, rel.SumURL, sumPath, nil); err != nil {
+		return time.Time{}, fmt.Errorf("下载 sha256sums.txt 失败，未推送升级包: %w", err)
 	}
+	if err := verifySha256File(tarPath, sumPath); err != nil {
+		return time.Time{}, fmt.Errorf("sha256 校验失败: %w", err)
+	}
+	logf("info", "tar sha256 校验通过")
 	agentBin, err := extractFromTar(tarPath, "ypagent")
 	if err != nil {
-		return err
+		return time.Time{}, err
+	}
+	if err := verifyAgentBinaryArch(agentBin, arch); err != nil {
+		return time.Time{}, err
 	}
 	sum := sha256.Sum256(agentBin)
 	agentSum := hex.EncodeToString(sum[:])
@@ -184,50 +300,85 @@ func (s *SelfUpdateService) runAgentUpgrade(ctx context.Context, logf TaskLogf, 
 
 	// 3) 推送到节点 updates 目录
 	logf("info", "[3/5] 推送到节点…")
-	node, err := s.nodes.ByID(nodeId)
-	if err != nil {
-		return err
-	}
-	ac := agentclient.New(node.BaseURL, node.Token)
-	if err := agentUploadFile(ctx, ac, nodeAgentUpdates, "ypagent.new", agentBin); err != nil {
-		return fmt.Errorf("推送失败: %w", err)
+	// 每次升级独立暂存，即使旧瞬态进程晚退出也不会消费新任务的文件。
+	staged := filepath.Base(tmpDir) + ".new"
+	if err := agentUploadFile(ctx, ac, nodeAgentUpdates, staged, agentBin); err != nil {
+		return time.Time{}, fmt.Errorf("推送失败: %w", err)
 	}
 
 	// 4) 节点侧校验 + systemd-run 瞬态单元切换（脱离 agent 自身 cgroup，restart 不杀脚本）
 	logf("info", "[4/5] 节点侧校验并切换…")
+	// systemd-run 不继承调用 shell 的当前目录，瞬态单元必须使用绝对路径。
+	stagedPath := filepath.Join(nodeAgentUpdates, staged)
 	script := fmt.Sprintf(`set -e
-cd %s
-echo '%s  ypagent.new' | sha256sum -c - >/dev/null || { echo YPSUMFAIL; exit 1; }
-systemd-run --unit=ypagent-upd-$(date +%%s) --collect sh -c 'sleep 1; cp %s %s.bak 2>/dev/null; mv %s/ypagent.new %s; chmod 0755 %s; systemctl restart %s' >/dev/null 2>&1
+echo '%s  %s' | sha256sum -c - >/dev/null
+systemd-run --unit=ypagent-upgrade --collect sh -ec 'sleep 1; cp %s %s.bak; chmod 0755 %s; mv -f %s %s; systemctl restart %s'
 echo YPOK
-`, nodeAgentUpdates, agentSum, nodeAgentBin, nodeAgentBin, nodeAgentUpdates, nodeAgentBin, nodeAgentBin, nodeAgentService)
-	out, code, err := execOnNode(ctx, s.nodes, nodeId, script, 60)
-	if err != nil || code != 0 || !strings.Contains(out, "YPOK") {
-		if strings.Contains(out, "YPSUMFAIL") {
-			return fmt.Errorf("节点侧 sha256 校验失败")
-		}
-		return fmt.Errorf("节点切换失败（exit %d）：%s", code, tailStr(out, 400))
+`, agentSum, stagedPath, nodeAgentBin, nodeAgentBin, stagedPath, stagedPath, nodeAgentBin, nodeAgentService)
+	switchStarted := time.Now()
+	if err := execAgentUpgrade(ctx, ac, script, "节点切换未确认启动", "YPOK"); err != nil {
+		return time.Time{}, err
 	}
+	return switchStarted, nil
+}
 
-	// 5) 轮询心跳确认新版本生效（心跳 30s 间隔；重启后首个心跳带新版本）
-	logf("info", "[5/5] 等待节点心跳确认（最长 90s）…")
-	deadline := time.Now().Add(90 * time.Second)
-	for time.Now().Before(deadline) {
-		time.Sleep(6 * time.Second)
-		for _, n := range s.nodes.ListNodes() {
-			if n["id"] == nodeId {
-				ver, _ := n["version"].(string)
-				online, _ := n["online"].(bool)
-				logf("info", "节点心跳：%s / online=%v", mapStr(ver != "", ver, "版本未知"), online)
-				if online && (ver == rel.Version || ver == "") {
-					logf("info", "节点 agent 更新完成：%s", mapStr(ver != "", ver, "agent 已重启（版本待下次心跳上报）"))
-					return nil
-				}
+func execAgentUpgrade(ctx context.Context, ac *agentclient.Client, script, stage, marker string) error {
+	out, err := agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx, "POST", "/agent/v1/exec",
+		&dto.ExecReq{Command: script, TimeoutSecs: 30})
+	if err != nil {
+		return fmt.Errorf("%s: %w", stage, err)
+	}
+	if out.ExitCode != 0 || (marker != "" && !strings.HasSuffix(strings.TrimSpace(out.Output), marker)) {
+		return fmt.Errorf("%s（exit %d）：%s", stage, out.ExitCode, tailStr(out.Output, 400))
+	}
+	return nil
+}
+
+func verifyAgentBinaryArch(data []byte, arch string) error {
+	f, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("发行包中的 ypagent 不是有效的 ELF 文件: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	if f.Class != elf.ELFCLASS64 ||
+		!((arch == "amd64" && f.Machine == elf.EM_X86_64) || (arch == "arm64" && f.Machine == elf.EM_AARCH64)) {
+		return fmt.Errorf("发行包中的 ypagent 架构 %s 与目标 %s 不符，未推送升级包", f.Machine, arch)
+	}
+	return nil
+}
+
+// 必须是切换以后收到的心跳，且版本精确匹配；不能用数字段比较吞掉预发行后缀。
+func upgradedAgentHeartbeat(node model.Node, version string, after time.Time) bool {
+	versionKey := func(v string) string { return strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(v), "v"), "V") }
+	return versionKey(version) != "" && node.LastSeenAt.After(after) && versionKey(node.Version) == versionKey(version)
+}
+
+func (s *SelfUpdateService) awaitAgentUpgrade(ctx context.Context, logf TaskLogf, nodeID, version string, after time.Time, interval, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	lastVersion := "版本未知"
+	unconfirmed := func(err error) error {
+		return fmt.Errorf("未收到新版本心跳（目标 %s，最近 %s），请检查节点中的 ypagent 和 ypagent-upgrade 日志: %w", version, lastVersion, err)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return unconfirmed(ctx.Err())
+		case <-ticker.C:
+			node, err := s.nodes.remoteNodeRecord(ctx, nodeID)
+			if err != nil {
+				return unconfirmed(err)
 			}
+			lastVersion = mapStr(node.Version != "", node.Version, "版本未知")
+			if upgradedAgentHeartbeat(node, version, after) {
+				logf("info", "节点 agent 更新完成：%s", node.Version)
+				return nil
+			}
+			logf("info", "节点最近版本：%s（等待新版本 %s）", lastVersion, version)
 		}
 	}
-	logf("info", "版本确认超时——若节点在线请稍后在节点列表复核版本（不影响已完成的切换）")
-	return nil
 }
 
 // httpDownload 下载 URL 到文件（域名白名单由调用方负责）；onProgress 非空时每约 2 秒回调
@@ -338,6 +489,7 @@ func extractFromTar(tarPath, name string) ([]byte, error) {
 // agentUploadFile multipart 推文件到 agent（落 <dir>/<filename>，agent 侧自动建目录）。
 func agentUploadFile(ctx context.Context, ac *agentclient.Client, dir, filename string, content []byte) error {
 	pr, pw := io.Pipe()
+	defer func() { _ = pr.Close() }()
 	mw := multipart.NewWriter(pw)
 	go func() {
 		defer func() { _ = pw.Close() }()

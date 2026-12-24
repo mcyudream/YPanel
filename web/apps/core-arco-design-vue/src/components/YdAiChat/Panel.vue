@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { ChatMessage, ConversationMeta } from '@/api/modules/aiChat'
+import type { ChatMessage, ChatSettings, ConversationMeta } from '@/api/modules/aiChat'
 import { useI18n } from 'vue-i18n'
 import { aiChatApi } from '@/api/modules/aiChat'
 import YdAiBubble from '@/components/YdAiBubble/index.vue'
 import { useAiChat } from '@/composables/useAiChat'
 import { chatModelCapabilities } from '@/utils/aiContextWindow'
+import { hasChatModel } from '@/utils/aiModelCatalog'
 import { createUuid } from '@/utils/uuid'
 import Attachment from './Attachment.vue'
 import Interaction from './Interaction.vue'
@@ -14,6 +15,8 @@ import ModeSelect from './ModeSelect.vue'
 import Sender from './Sender.vue'
 import SessionList from './SessionList.vue'
 import Settings from './Settings.vue'
+import ToolInspector from './ToolInspector.vue'
+import './toolColors.css'
 
 const props = withDefaults(defineProps<{
   compact?: boolean
@@ -27,9 +30,53 @@ const toast = useFaToast()
 const host = ref<HTMLElement>()
 const list = ref<InstanceType<typeof MessageList>>()
 const wide = ref(false)
+const inspected = ref<{ id: string, index: number }>()
+const inspecting = computed(() => {
+  const sel = inspected.value
+  if (!sel) {
+    return undefined
+  }
+  const segments = e.value.messages.find(m => m.id === sel.id)?.segments
+  if (segments?.[sel.index]?.type === 'tool') {
+    return { segments, index: sel.index }
+  }
+  return undefined
+})
+const detailDrawer = computed({
+  get: () => !!inspecting.value && !wide.value,
+  set: (v: boolean) => {
+    if (!v && !wide.value) {
+      inspected.value = undefined
+    }
+  },
+})
+const inspectorEvents = {
+  select: (index: number) => {
+    if (inspected.value) {
+      inspected.value.index = index
+    }
+  },
+  close: () => {
+    inspected.value = undefined
+  },
+  drill: (path: string) => {
+    const selection = inspecting.value
+    if (!selection) {
+      return
+    }
+    const node = selection.segments[selection.index].nodeId
+    const prompt = t('aiAssistant.drill', { node: node || '', path })
+    e.value.draft = [e.value.draft, prompt].filter(Boolean).join('\n')
+    inspected.value = undefined
+  },
+}
+watch(selected, () => {
+  inspected.value = undefined
+})
 const sidebar = ref(!props.compact)
 const drawer = ref(false)
 const settingsVisible = ref(false)
+const settingsScope = ref<'conversation' | 'defaults'>('conversation')
 const sessions = ref<ConversationMeta[]>([])
 const loading = ref(false)
 const total = ref(0)
@@ -47,11 +94,12 @@ let poll: ReturnType<typeof setInterval> | undefined
 const running = computed(() => e.value.status === 'running')
 const interaction = computed(() => running.value ? e.value.messages.at(-1)?.segments?.find(s => !s.done && s.askId && s.status === 'waiting') : undefined)
 const capabilities = computed(() => chatModelCapabilities(store.providers, e.value.settings))
+const missingDraftModel = computed(() => e.value.id < 0 && !e.value.request && !!e.value.settings.providerId && store.ready && !hasChatModel(store.providers, e.value.settings))
 const usage = computed(() => {
   const c = e.value.context
   return c?.tokens ? Math.round(c.tokens / Math.max(1, c.limit - c.outputReserve) * 100) : 0
 })
-const suggestions = computed(() => ['suggestStatus', 'suggestScript', 'suggestDeploy'].map(k => t(`ai.chat.${k}`)))
+const suggestions = computed(() => ['fleet', 'disk', 'gpu'].map(k => t(`aiAssistant.${k}`)))
 async function load(more = false, silent = false) {
   const generation = ++requestGeneration
   if (!silent) {
@@ -126,10 +174,17 @@ async function remove() {
 
   }
 }
-function setModel(value: string) {
-  e.value.settings.model = value
+function openSettings(scope: typeof settingsScope.value) {
+  settingsScope.value = scope
+  settingsVisible.value = true
+}
+function setModel(selection: Pick<ChatSettings, 'providerId' | 'model'>) {
+  Object.assign(e.value.settings, selection)
   if (!capabilities.value.temperature) {
     delete e.value.settings.temperature
+  }
+  if (e.value.error === t('aiAssistant.modelUnavailable')) {
+    e.value.error = ''
   }
 }
 async function branch(message: ChatMessage, include = true, text?: string) {
@@ -271,12 +326,12 @@ defineExpose({ conversationId: computed(() => e.value.id) })
 
 <template>
   <div ref="host" class="yd-ai-panel bg-background flex h-full min-h-0 min-w-0 overflow-hidden">
-    <aside v-if="sidebar && wide" class="border-r bg-muted/20 shrink-0 w-60">
+    <aside v-if="sidebar && wide && !inspecting" class="border-r bg-muted/20 shrink-0 w-60">
       <SessionList :sessions="sessions" :active-id="e.id" :loading="loading" :more="sessions.length < total" :archived="archived" v-on="sessionEvents" />
     </aside>
     <div class="flex flex-1 flex-col min-h-0 min-w-0">
       <header class="px-3 border-b flex shrink-0 gap-2 h-13 items-center">
-        <FaButton size="icon-sm" variant="ghost" :title="$t('ai.chat.sessionHistory')" @click="wide ? sidebar = !sidebar : drawer = true">
+        <FaButton size="icon-sm" variant="ghost" :title="$t('ai.chat.sessionHistory')" @click="wide ? sidebar = !!inspecting || !sidebar : drawer = true; inspected = undefined">
           <FaIcon name="i-lucide:panel-left" />
         </FaButton>
         <div class="flex-1 min-w-0">
@@ -285,16 +340,25 @@ defineExpose({ conversationId: computed(() => e.value.id) })
           </div><div class="text-[10px] text-muted-foreground mt-0.5">
             <span v-if="running" class="text-primary inline-flex gap-1 items-center"><span class="rounded-full bg-primary size-1.5 animate-pulse" />{{ $t('aiAssistant.running') }}</span>
             <span v-else-if="e.status === 'error'" class="text-destructive">{{ $t('aiAssistant.failed') }}</span>
-            <span v-else>{{ e.id > 0 ? $t('aiAssistant.saved') : 'YPanel · YuDream' }}</span>
+            <span v-else>{{ e.id > 0 ? $t('aiAssistant.saved') : 'YPanel AI' }}</span>
           </div>
         </div>
-        <FaButton v-if="!wide || !sidebar" size="icon-sm" variant="ghost" :title="$t('aiAssistant.new')" @click="newChat">
+        <FaButton v-if="!wide || !sidebar || inspecting" size="icon-sm" variant="ghost" :title="$t('aiAssistant.new')" @click="newChat">
           <FaIcon name="i-lucide:square-pen" />
         </FaButton>
         <FaButton v-if="e.id > 0" size="icon-sm" variant="ghost" :title="$t('aiAssistant.export')" @click="exportChat">
           <FaIcon name="i-lucide:download" />
         </FaButton>
-        <FaButton size="icon-sm" variant="ghost" :title="$t('aiAssistant.settings')" @click="settingsVisible = true">
+        <FaButton
+          size="icon-sm" variant="ghost" :title="$t('aiAssistant.localDefaultsTitle')"
+          :aria-label="$t('aiAssistant.localDefaultsTitle')" @click="openSettings('defaults')"
+        >
+          <FaIcon name="i-lucide:settings" />
+        </FaButton>
+        <FaButton
+          size="icon-sm" variant="ghost" :title="$t('aiAssistant.settings')" :aria-label="$t('aiAssistant.settings')"
+          :disabled="e.loading" @click="openSettings('conversation')"
+        >
           <FaIcon name="i-lucide:sliders-horizontal" />
         </FaButton>
       </header>
@@ -303,7 +367,7 @@ defineExpose({ conversationId: computed(() => e.value.id) })
           {{ $t('common.loading') }}
         </div>
         <div v-else-if="!e.messages.length" class="mx-auto px-2 py-12 text-center flex flex-col max-w-xl items-center">
-          <div class="text-primary mb-6 rounded-3xl bg-primary/10 grid size-16 place-items-center">
+          <div class="text-blue-500 mb-5 rounded-2xl bg-blue-500/10 grid size-14 place-items-center">
             <FaIcon name="i-ri:sparkling-2-line" class="text-3xl" />
           </div>
           <h1 class="text-2xl tracking-tight font-semibold">
@@ -313,8 +377,8 @@ defineExpose({ conversationId: computed(() => e.value.id) })
             {{ $t('aiAssistant.emptyDesc') }}
           </p>
           <div class="mt-8 gap-3 grid w-full">
-            <FaButton v-for="s in suggestions" :key="s" variant="outline" class="px-4 py-3 text-left h-auto whitespace-normal justify-start" @click="e.draft = s">
-              <FaIcon name="i-lucide:sparkles" class="text-primary mr-3 shrink-0" />{{ s }}
+            <FaButton v-for="(s, si) in suggestions" :key="s" variant="outline" class="px-4 py-3 text-left h-auto whitespace-normal justify-start" @click="e.draft = s">
+              <FaIcon :name="['i-lucide:server', 'i-lucide:hard-drive', 'i-lucide:cpu'][si]" class="mr-3 shrink-0" :class="['text-blue-500', 'text-violet-500', 'text-emerald-500'][si]" />{{ s }}
             </FaButton>
           </div>
           <RouterLink v-if="!store.providers.length" to="/ai/providers" class="text-sm text-primary mt-6 underline">
@@ -327,26 +391,32 @@ defineExpose({ conversationId: computed(() => e.value.id) })
               {{ $t('aiAssistant.older') }}
             </FaButton>
           </div>
-          <article v-for="(m, i) in e.messages" :key="m.id" v-memo="[m.id, i === e.messages.length - 1 ? e.revision : m.pending]" class="yd-ai-message group">
+          <article v-for="(m, i) in e.messages" :key="m.id" v-memo="[m.id, m, running, i === e.messages.length - 1 ? e.revision : m.pending]" class="yd-ai-message group">
             <div v-if="m.attachments?.length" class="mb-2 flex flex-wrap gap-2 justify-end">
               <Attachment v-for="a in m.attachments" :key="a.id" :attachment="a" />
             </div>
-            <YdAiBubble :role="m.role" :content="m.content" :pending="m.pending" :reasoning="m.reasoning || ''" :steps="m.steps" :segments="m.segments" :knowledge="m.knowledge" :interrupted="m.interrupted" :show-actions="m.role === 'assistant'" :can-regenerate="m.role === 'assistant' && i === e.messages.length - 1 && !running" @regenerate="regenerate" />
-            <div v-if="!running" class="mt-1 opacity-60 flex gap-1 transition-opacity items-center group-hover:opacity-100" :class="m.role === 'user' ? 'justify-end' : 'pl-10'">
-              <FaButton
-                v-if="m.role === 'user'" size="sm" variant="ghost" :title="$t('aiAssistant.edit')" @click="editMessage = m;
-                                                                                                           editText = m.content"
-              >
-                <FaIcon name="i-lucide:pencil" />
-              </FaButton>
-              <FaButton size="sm" variant="ghost" :title="$t('aiAssistant.branch')" @click="branch(m)">
-                <FaIcon name="i-lucide:git-branch" />
-              </FaButton>
-              <span v-if="m.createdAt" class="text-[10px] text-muted-foreground">{{ new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}<span v-if="m.durationMs" class="ml-2">{{ (m.durationMs / 1000).toFixed(1) }}s</span></span>
-            </div>
+            <YdAiBubble :role="m.role" :content="m.content" :pending="m.pending" :reasoning="m.reasoning || ''" :steps="m.steps" :segments="m.segments" :knowledge="m.knowledge" :interrupted="m.interrupted" :show-actions="m.role === 'assistant'" :can-regenerate="m.role === 'assistant' && i === e.messages.length - 1 && !running" @regenerate="regenerate" @inspect="inspected = { id: m.id, index: $event }">
+              <template #actions>
+                <div v-if="!running" class="opacity-75 flex gap-1 transition-opacity items-center group-hover:opacity-100">
+                  <FaButton
+                    v-if="m.role === 'user'" size="sm" variant="ghost" :title="$t('aiAssistant.edit')" @click="editMessage = m;
+                                                                                                               editText = m.content"
+                  >
+                    <FaIcon name="i-lucide:pencil" />
+                  </FaButton>
+                  <FaButton size="sm" variant="ghost" :title="$t('aiAssistant.branch')" @click="branch(m)">
+                    <FaIcon name="i-lucide:git-branch" />
+                  </FaButton>
+                  <span v-if="m.createdAt" class="text-[10px] text-muted-foreground">{{ new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}<span v-if="m.durationMs" class="ml-2">{{ (m.durationMs / 1000).toFixed(1) }}s</span></span>
+                </div>
+              </template>
+            </YdAiBubble>
           </article>
         </template>
       </MessageList>
+      <p v-if="missingDraftModel && !e.error" class="text-xs text-amber-600 px-4 py-2 border-t bg-muted/20" role="status">
+        {{ $t('aiAssistant.modelUnavailable') }}
+      </p>
       <div v-if="e.error || e.notice || e.status === 'interrupted'" class="text-xs text-amber-600 px-4 py-2 border-t bg-muted/20 flex gap-2 items-center">
         <span class="flex-1 min-w-0 break-words">{{ e.error || e.notice || $t('aiAssistant.interrupted') }}</span><FaButton v-if="e.error && e.id > 0" size="sm" variant="ghost" @click="store.refresh(e)">
           {{ $t('aiAssistant.reconnect') }}
@@ -357,32 +427,44 @@ defineExpose({ conversationId: computed(() => e.value.id) })
           {{ $t('components.ydAiChat.stopGenerating') }}
         </FaButton>
       </div>
-      <Sender v-else v-model="e.draft" :loading="running" :sending="e.sending" :disabled="!store.providers.length" :uploads="e.uploads" :vision="capabilities.vision === true" @send="submit" @stop="store.stop(e)" @files="store.upload(e, $event)" @remove="store.removeUpload(e, $event)" @retry="store.retryUpload(e, $event)">
+      <Sender
+        v-else v-model="e.draft" :loading="running" :sending="e.sending" :disabled="!store.ready || !store.providers.length"
+        :send-disabled="missingDraftModel" :uploads="e.uploads" :vision="capabilities.vision === true" @send="submit"
+        @stop="store.stop(e)" @files="store.upload(e, $event)" @remove="store.removeUpload(e, $event)" @retry="store.retryUpload(e, $event)"
+      >
         <template #toolbar>
-          <ModeSelect v-model="e.settings.mode" bare :disabled="running || e.sending" />
-          <ModelSelect :provider-id="e.settings.providerId" :model="e.settings.model" :providers="store.providers" :disabled="running || e.sending" bare @update:provider-id="v => e.settings.providerId = v" @update:model="setModel" />
-          <FaButton v-if="e.context?.tokens" size="sm" variant="ghost" class="text-[10px] text-muted-foreground ml-auto" :class="usage > 85 ? 'text-amber-600' : ''" :title="`${$t('aiAssistant.estimated')}: ${e.context.tokens} / ${e.context.limit - e.context.outputReserve}`" @click="settingsVisible = true">
+          <ModeSelect v-model="e.settings.mode" bare :disabled="!store.ready || running || e.sending" />
+          <ModelSelect :provider-id="e.settings.providerId" :model="e.settings.model" :providers="store.providers" :disabled="!store.ready || running || e.sending" bare @select="setModel" />
+          <FaButton v-if="e.context?.tokens" size="sm" variant="ghost" class="text-[10px] text-muted-foreground ml-auto" :class="usage > 85 ? 'text-amber-600' : ''" :title="`${$t('aiAssistant.estimated')}: ${e.context.tokens} / ${e.context.limit - e.context.outputReserve}`" @click="openSettings('conversation')">
             <FaIcon name="i-lucide:chart-pie" class="mr-1" />{{ usage }}%
           </FaButton>
         </template>
       </Sender>
     </div>
+    <aside v-if="inspecting && wide" class="border-l shrink-0 max-w-[42%] min-w-0 w-[420px]">
+      <ToolInspector v-bind="inspecting" v-on="inspectorEvents" />
+    </aside>
+    <FaDrawer v-model="detailDrawer" :title="$t('aiAssistant.toolDetails')" :footer="false">
+      <ToolInspector v-if="inspecting && !wide" v-bind="inspecting" v-on="inspectorEvents" />
+    </FaDrawer>
     <FaDrawer v-model="drawer" :title="$t('ai.chat.sessionHistory')" :footer="false">
       <div class="h-full -m-4">
         <SessionList :sessions="sessions" :active-id="e.id" :loading="loading" :more="sessions.length < total" :archived="archived" v-on="sessionEvents" />
       </div>
     </FaDrawer>
-    <Settings
-      v-model="settingsVisible" :entry="e" :providers="store.providers" @compact="compact" @saved="(v, def) => {
-        e.settings = v;
-        if (def) store.defaults = v;
-        store.refresh(e)
-      }"
-    />
-    <FaModal :model-value="!!deleteID" :title="$t('aiAssistant.deleteTitle')" :show-cancel-button="true" @update:model-value="v => { if (!v) deleteID = 0 }" @confirm="remove">
+    <Settings v-model="settingsVisible" :entry="settingsScope === 'conversation' ? e : undefined" @compact="compact" />
+    <FaModal
+      :model-value="!!deleteID" :title="$t('aiAssistant.deleteTitle')" :show-cancel-button="true" @update:model-value="v => {
+        if (!v) deleteID = 0
+      }" @confirm="remove"
+    >
       <p>{{ $t('aiAssistant.deleteDesc') }}</p>
     </FaModal>
-    <FaModal :model-value="!!editMessage" :title="$t('aiAssistant.editTitle')" :footer="false" @update:model-value="v => { if (!v) editMessage = undefined }">
+    <FaModal
+      :model-value="!!editMessage" :title="$t('aiAssistant.editTitle')" :footer="false" @update:model-value="v => {
+        if (!v) editMessage = undefined
+      }"
+    >
       <textarea v-model="editText" rows="6" class="p-3 outline-none border rounded-xl bg-background w-full" /><div class="mt-3 flex justify-end">
         <FaButton
           @click="editMessage && branch(editMessage, false, editText).then(submit);

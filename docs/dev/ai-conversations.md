@@ -21,6 +21,7 @@
 - Anthropic Messages 与 Responses 在显式终态到达时结束读取，不等待 HTTP 连接关闭。未完成或没有终态的流不得执行其中的工具调用；保留已接收正文。浏览器 SSE 在 EOF 后仍未收到终态时应核对原任务快照，只重接订阅，不重新提交对话。
 - 模型能力以配置为准：`vision`、`tools`、`contextLimit`、`maxOutputTokens`、`temperature`、`maxTokensField`。图片必须显式声明视觉能力；切换模型时同时校验已有图片历史。采样留空应省略字段、沿用供应商默认值，显式 0 应保留。
 - `maxTokensField` 可指定 `max_tokens` / `max_completion_tokens`；未指定时官方 OpenAI 使用后者，其他 OpenAI-compatible 端点使用前者。禁止同时发送两者。
+- Responses 对话默认请求 `reasoning.summary=auto`，展示供应商返回的公开摘要。模型能力配置 `reasoningSummary: false` 可关闭请求。能力未指定且上游在流开始前明确拒绝摘要参数时，可按原请求去掉摘要参数再试一次。
 
 ## 权限与数据来源
 

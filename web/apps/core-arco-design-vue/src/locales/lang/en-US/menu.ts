@@ -51,6 +51,7 @@ export default {
   monitor: 'Monitoring',
   alert: 'Alerts',
   monitors: 'Monitor History',
+  gpuMonitor: 'GPU Monitoring',
   probe: 'Probes',
   logcenter: 'Log Center',
   // System

@@ -206,11 +206,12 @@ func (s *AIService) TestMCP(ctx context.Context, conf MCPServerConf) (map[string
 
 // mcpToolDef MCP 工具定义（含来源服务器）。
 type mcpToolDef struct {
-	Server string
-	Conf   MCPServerConf
-	Name   string
-	Descr  string
-	Schema json.RawMessage
+	Server   string
+	Original string
+	Conf     MCPServerConf
+	Name     string
+	Descr    string
+	Schema   json.RawMessage
 }
 
 // enabledMCPTools 收集全部启用服务器的工具定义。
@@ -227,7 +228,7 @@ func (s *AIService) enabledMCPTools(ctx context.Context) []mcpToolDef {
 		}
 		for _, t := range sess.Tools {
 			schema, _ := json.Marshal(t.InputSchema)
-			out = append(out, mcpToolDef{Server: conf.Name, Name: mcpSafeToolName(conf.Name, t.Name), Descr: t.Description, Schema: schema})
+			out = append(out, mcpToolDef{Server: conf.Name, Original: t.Name, Name: mcpSafeToolName(conf.Name, t.Name), Descr: t.Description, Schema: schema})
 		}
 	}
 	return out
@@ -284,7 +285,7 @@ func (s *AIService) aiMCPTools(ctx context.Context) []aiToolDef {
 		if json.Unmarshal(t.Schema, &schema) != nil {
 			continue
 		}
-		out = append(out, aiToolDef{Name: t.Name, Module: "mcp", Risk: aiRiskDanger, Desc: "外部 MCP 工具，来源 " + t.Server + "。未知副作用，执行前需要确认。 " + t.Descr, Parameters: schema, Fn: func(c context.Context, args string) (string, error) {
+		out = append(out, aiToolDef{Name: t.Name, Source: t.Server + " · " + t.Original, Module: "mcp", Risk: aiRiskDanger, Desc: "外部 MCP 工具，来源 " + t.Server + "。未知副作用，执行前需要确认。 " + t.Descr, Parameters: schema, Fn: func(c context.Context, args string) (string, error) {
 			if err := rbac.CheckTool(c, "mcp", aiRiskDanger, args); err != nil {
 				return "", err
 			}

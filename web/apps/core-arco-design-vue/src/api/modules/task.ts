@@ -23,8 +23,8 @@ export const taskApi = {
     const res = await api.get(`api/v1/tasks?${params.toString()}`, { silent: true })
     return res.data as { total: number, page: number, pageSize: number, items: Omit<AppTask, 'logText' | 'error'>[] }
   },
-  get: async (id: number) => {
-    const res = await api.get(`api/v1/tasks/${id}`, { silent: true })
+  get: async (id: number, signal?: AbortSignal) => {
+    const res = await api.get(`api/v1/tasks/${id}`, { silent: true, signal })
     return res.data as AppTask
   },
   remove: (id: number) => api.delete(`api/v1/tasks/${id}`),

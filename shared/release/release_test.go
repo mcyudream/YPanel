@@ -3,9 +3,62 @@ package release
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
+
+type releaseFixtureTransport func(*http.Request) (*http.Response, error)
+
+func (f releaseFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestFetchLatestReleaseForTargetArch(t *testing.T) {
+	const gh = `{"tag_name":"v0.9.49","assets":[
+		{"name":"ypanel-linux-amd64.tar.gz","browser_download_url":"https://github.com/fixture/ypanel-linux-amd64.tar.gz"},
+		{"name":"ypanel-linux-arm64.tar.gz","browser_download_url":"https://github.com/fixture/ypanel-linux-arm64.tar.gz"},
+		{"name":"sha256sums.txt","browser_download_url":"https://github.com/fixture/sha256sums.txt"}]}`
+	const gl = `[{"tag_name":"v0.9.49","assets":{"links":[
+		{"name":"ypanel-linux-amd64.tar.gz","url":"/fixture/ypanel-linux-amd64.tar.gz"},
+		{"name":"ypanel-linux-arm64.tar.gz","url":"/fixture/ypanel-linux-arm64.tar.gz"},
+		{"name":"sha256sums.txt","url":"/fixture/sha256sums.txt"}]}}]`
+	for _, tc := range []struct{ source, api, body string }{
+		{"github", GithubLatestURL, gh},
+		{"gitlab", GitlabLatestURL, gl},
+		{"gitee", GiteeLatestURL, gh},
+		{"gitee", GiteeLatestURL, ""}, // API 限流，使用 latest 302 探测
+	} {
+		for _, arch := range []string{"amd64", "arm64"} {
+			t.Run(fmt.Sprintf("%s/%s/fallback=%v", tc.source, arch, tc.body == ""), func(t *testing.T) {
+				client := http.Client{Transport: releaseFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header), Request: req}
+					switch req.URL.String() {
+					case tc.api:
+						if tc.body == "" {
+							resp.StatusCode = http.StatusForbidden
+						}
+					case GiteeLatestPageURL:
+						if tc.body != "" || tc.source != "gitee" {
+							t.Fatalf("unexpected fallback: %v", req.URL)
+						}
+						resp.StatusCode = http.StatusFound
+						resp.Header.Set("Location", GiteeRepoBase+"/releases/tag/v0.9.49")
+					default:
+						t.Fatalf("unexpected request: %v", req.URL)
+					}
+					return resp, nil
+				})}
+				r := fetchLatestRelease(t.Context(), tc.source, arch, client)
+				if !r.Reachable || r.Source != tc.source || r.Version != "v0.9.49" ||
+					!strings.HasSuffix(r.AssetURL, "/ypanel-linux-"+arch+".tar.gz") || !strings.HasSuffix(r.SumURL, "/sha256sums.txt") {
+					t.Fatalf("wrong release for %s: %+v", arch, r)
+				}
+			})
+		}
+	}
+}
 
 // 自建 GitLab Release 响应解析：assets.links 结构与 GitHub 不同，逐链接挑当前架构资产。
 func TestParseGitlabRelease(t *testing.T) {

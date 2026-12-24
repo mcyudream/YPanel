@@ -122,6 +122,7 @@ export default {
     enabledSuffix: '个',
     dangerTools: '危险级 {n} 个',
     searchPlaceholder: '搜索工具 / 模块…',
+    viewDescription: '查看 {name} 的完整说明',
     noMatch: '无匹配工具',
     toolCount: '{n} 个工具',
     auditTitle: '操作审计',

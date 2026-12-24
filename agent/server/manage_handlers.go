@@ -3,8 +3,10 @@ package server
 
 import (
 	"encoding/json"
+	"github.com/ypanel/shared/dto"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/ypanel/agent/internal/dockerx"
 	"github.com/ypanel/shared/errs"
@@ -43,7 +45,19 @@ func (s *Server) handleDockerImagePull(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out, err := s.dock.ImagePull(r.Context(), req.Ref)
+	var out string
+	if report := toolProgress(w, r); report != nil {
+		var last time.Time
+		err = s.dock.ImagePullStream(r.Context(), req.Ref, func(text string) {
+			out = text
+			if time.Since(last) >= 250*time.Millisecond {
+				report(dto.ToolProgress{Phase: "pull", Detail: text})
+				last = time.Now()
+			}
+		})
+	} else {
+		out, err = s.dock.ImagePull(r.Context(), req.Ref)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return

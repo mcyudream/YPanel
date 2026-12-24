@@ -2,13 +2,14 @@ package service
 
 import (
 	"context"
+	"strings"
+	"unicode/utf8"
+
 	"github.com/ypanel/core/internal/model"
 	"gorm.io/gorm/clause"
-	"strings"
 )
 
-func (s *AIService) persistAIToolOutput(ctx context.Context, name, result string) (string, string) {
-	masked := maskSensitive(result)
+func (s *AIService) persistAIToolOutput(ctx context.Context, name, masked string) (string, string) {
 	if len(masked) <= toolOutputTrunc {
 		return masked, ""
 	}
@@ -17,14 +18,19 @@ func (s *AIService) persistAIToolOutput(ctx context.Context, name, result string
 		return masked, ""
 	}
 	if len(masked) > aiAttachmentLimit {
-		masked = truncText(masked, aiAttachmentLimit-100) + "\n[输出超过 20MB，已明确截断]"
+		end := aiAttachmentLimit - 100
+		for !utf8.RuneStart(masked[end]) {
+			end--
+		}
+		masked = masked[:end] + "\n[输出超过 20MB，已截断]"
 	}
+	preview := truncText(masked, toolOutputTrunc)
 	a, err := s.UploadChatAttachment(ctx, "tool-"+name+".txt", strings.NewReader(masked))
 	if err != nil {
-		return masked + "\n[独立结果文件保存失败，已在消息中保留内容]", ""
+		return preview + "\n[结果文件保存失败，仅保留预览]", ""
 	}
 	if err = s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.AIAttachmentRef{AttachmentID: a.ID, ConversationID: ident.ConversationID}).Error; err != nil {
-		return masked, ""
+		return preview + "\n[结果文件关联失败，仅保留预览]", ""
 	}
-	return truncText(masked, toolOutputTrunc) + "\n[完整脱敏结果可下载]", a.ID
+	return preview, a.ID
 }
