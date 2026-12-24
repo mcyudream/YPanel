@@ -12,7 +12,7 @@ YPanel 是 [YuDream](https://github.com/mcyudream) 团队自研的开源服务�
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8.svg)](https://go.dev/)
 [![Vue 3](https://img.shields.io/badge/Vue-3.x-4FC08D.svg)](https://vuejs.org/)
 
-[Gitee 镜像](https://gitee.com/mcyudream/ypanel) · [问题反馈](https://github.com/mcyudream/YPanel/issues)
+[GitLab 镜像](https://gitlab.yudream.online/yudream/ypanel) · [问题反馈](https://github.com/mcyudream/YPanel/issues)
 
 </div>
 
@@ -68,7 +68,7 @@ YPanel 是 [YuDream](https://github.com/mcyudream) 团队自研的开源服务�
 
 ### 📦 面板自身
 - **单二进制交付**：go:embed 内嵌前端，SQLite 单文件零依赖
-- 自更新双通道（GitHub / Gitee），中英双语
+- 面板内自更新支持 GitLab / Gitee / GitHub，中英双语
 
 ---
 
@@ -82,10 +82,13 @@ YPanel 是 [YuDream](https://github.com/mcyudream) 团队自研的开源服务�
 ### 一键安装主面板
 
 ```bash
-curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | bash -s -- --mode panel
+curl -fsSL https://gitlab.yudream.online/yudream/ypanel/-/raw/main/deploy/quick_start.sh -o quick_start.sh && \
+  bash quick_start.sh --mode panel
 ```
 
 交互引导中可设置端口（默认 `8880`）、初始 admin 密码（留空随机生成）、是否同时安装 Docker。
+
+安装脚本默认按 **GitLab → Gitee → GitHub** 尝试，使用第一个下载完整且通过 SHA-256 校验的发行包。各源的最新版本可能不同，可用 `--version v0.9.51` 固定版本，或加 `--source gitlab` 只用 GitLab。旧 `--source gitee` 仍可用。
 
 安装完成后脚本会输出**访问地址**（含自动生成的**安全入口**路径）、默认账号与初始密码——不带安全入口的访问一律 404，请妥善保存完整地址。
 
@@ -94,8 +97,8 @@ curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | ba
 在需要纳管的其他服务器上，以 root 执行。可以先独立安装 agent：
 
 ```bash
-curl -fsSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh -o quick_start.sh
-bash quick_start.sh --mode node
+curl -fsSL https://gitlab.yudream.online/yudream/ypanel/-/raw/main/deploy/quick_start.sh -o quick_start.sh && \
+  bash quick_start.sh --mode node
 ```
 
 此时服务已注册，状态为「待配对」，管理接口尚未启动。准备接入时，在主面板「节点管理 → 添加节点」生成配对码（一次性、10 分钟有效），再在节点上执行：
@@ -110,8 +113,9 @@ ypagent info
 原来的「安装时直接配对」方式仍然可用：
 
 ```bash
-curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | bash -s -- \
-  --mode node --core http://面板地址:8880 --code 配对码 --node-name node-1
+curl -fsSL https://gitlab.yudream.online/yudream/ypanel/-/raw/main/deploy/quick_start.sh -o quick_start.sh && \
+  bash quick_start.sh \
+    --mode node --core http://面板地址:8880 --code 配对码 --node-name node-1
 ```
 
 重跑安装而不传 `--core`/`--code` 会保留已有配对。配对失败不删除旧凭据，也不盲目重试一次性配对码；修正地址或重新生成配对码后执行 `ypagent pair` 即可，无需重新下载安装。
@@ -126,19 +130,20 @@ curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | ba
 
 ### 升级
 
-**方式一（推荐）：面板内升级** —— 登录面板 → 系统 →「面板设置」，在线检查 GitHub/Gitee 双源后一键升级（下载 → sha256 校验 → 备份旧版 → 替换重启）。
+**方式一（推荐）：面板内升级** —— 登录面板 → 系统 →「面板设置」，在线检查 GitLab/Gitee/GitHub 三源后一键升级（下载 → sha256 校验 → 备份旧版 → 替换重启）。
 
 **方式二：脚本升级**（面板不可用时的救急通道）：
 
 ```bash
-bash quick_start.sh --upgrade    # 保留数据与配置
+bash quick_start.sh --upgrade    # 保留数据与配置，默认自动选择安装源
+bash quick_start.sh --upgrade --source gitlab  # 只用 GitLab
 ```
 
 **方式三：SSH 命令行**：
 
 ```bash
-ypanel update                        # 在线升级（默认 Gitee 源，失败自动回落 GitHub）
-ypanel update --source github        # 指定更新源
+ypanel update                        # 在线升级
+ypanel update --source github        # 指定 GitHub 更新源
 ```
 
 ### 常用操作（CLI）
@@ -166,8 +171,6 @@ ypanel uninstall [--yes]     # 卸载（删除 /opt/ypanel，含数据）
 ypanel uninstall            # 交互确认后卸载（删除 /opt/ypanel 含数据）
 bash quick_start.sh --uninstall   # 等价脚本方式
 ```
-
-> 国内网络下载缓慢时，脚本默认已优先走 Gitee 源；也可用 `--source gitee|github` 显式指定。
 
 ### 节点 CLI
 

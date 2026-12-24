@@ -3,14 +3,14 @@
 # YPanel 一键安装脚本（Linux / systemd）——支持交互引导与纯节点 agent 安装
 #
 # 用法：
-#   curl -sSL https://gitee.com/mcyudream/ypanel/raw/main/deploy/quick_start.sh | bash -s -- [选项]
+#   curl -fsSL https://gitlab.yudream.online/yudream/ypanel/-/raw/main/deploy/quick_start.sh -o quick_start.sh
 #   bash quick_start.sh [选项]
 #
 # 不带参数且在终端执行时进入交互引导；CI/自动化传参即全自动。
 #
 # 通用选项：
 #   --mode panel|node          安装模式：主面板 / 纯节点 agent（不装面板）
-#   --source github|gitee      下载源（默认 auto：先 Gitee 后 GitHub）
+#   --source auto|gitlab|gitee|github  下载源（auto：GitLab → Gitee → GitHub）
 #   --version vX.Y.Z           指定版本（默认最新 Release）
 #   --uninstall                卸载（面板模式卸面板；节点模式卸 agent）
 #   --upgrade                  面板升级到最新版（保留数据与配置）
@@ -27,12 +27,14 @@
 #   --code CODE                一次性配对码（主面板「节点管理」生成）
 #   --node-name NAME           节点名（默认主机名小写）
 #
-# 仓库：https://github.com/mcyudream/YPanel | https://gitee.com/mcyudream/ypanel
+# 仓库：https://github.com/mcyudream/YPanel | https://gitlab.yudream.online/yudream/ypanel
 # ==============================================================================
 set -eu
 
 REPO_GITHUB="mcyudream/YPanel"
 REPO_GITEE="mcyudream/ypanel"
+GITLAB_BASE="https://gitlab.yudream.online"
+GITLAB_REPO="${GITLAB_BASE}/yudream/ypanel"
 INSTALL_DIR="/opt/ypanel"
 DATA_DIR="${INSTALL_DIR}/data"
 UPDATE_DIR="${INSTALL_DIR}/updates"
@@ -41,7 +43,7 @@ SERVICE_NAME="ypanel"
 AGENT_SERVICE="ypagent"
 
 MODE=""                 # panel | node
-SOURCE="auto"
+SOURCE=""
 VERSION=""
 PORT="8880"
 ADMIN_PASSWORD=""
@@ -157,7 +159,7 @@ if [ "$MODE" = "panel" ] && has_tty && [ "$UPGRADE" != "1" ]; then
   if [ "$WITH_DOCKER" = "1" ] && [ "$DOCKER_MIRROR" = "tuna" ]; then
     ask DOCKER_MIRROR "Docker 安装源：tuna/aliyun/ustc/official" "tuna"
   fi
-  ask SOURCE "软件下载源：auto/gitee/github" "$SOURCE"
+  [ -n "$SOURCE" ] || ask SOURCE "软件下载源：auto/gitlab/gitee/github" "auto"
 elif [ "$MODE" = "node" ] && has_tty; then
   if [ -z "$CORE_URL" ] && [ -n "$PAIR_CODE" ]; then
     ask CORE_URL "主面板地址（如 http://192.168.1.10:8880）" ""
@@ -170,7 +172,7 @@ elif [ "$MODE" = "node" ] && has_tty; then
     __hn=$(hostname | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | sed 's/-*$//')
     ask NODE_NAME "节点名" "${__hn:-node-$(date +%s)}"
   fi
-  ask SOURCE "软件下载源：auto/gitee/github" "$SOURCE"
+  [ -n "$SOURCE" ] || ask SOURCE "软件下载源：auto/gitlab/gitee/github" "auto"
 fi
 
 # ---- 引导后的参数兜底 ----
@@ -191,39 +193,19 @@ if [ "$MODE" = "node" ]; then
 fi
 case "$MODE" in panel|node) ;; *) err "未知安装模式: $MODE（panel|node）" ;; esac
 
-# ---- 下载源解析（panel 与 node 共用同一 Release 包，内含 ypanel + ypagent） ----
-resolve_asset() {
-  _domain="gitee.com"; _repo="${REPO_GITEE}"
-  [ "$SOURCE" = "github" ] && _domain="github.com" && _repo="${REPO_GITHUB}"
-  if [ -n "$VERSION" ]; then
-    ASSET_TAR="https://${_domain}/${_repo}/releases/download/${VERSION}/ypanel-linux-${PKG_ARCH}.tar.gz"
-    ASSET_SUM="https://${_domain}/${_repo}/releases/download/${VERSION}/sha256sums.txt"
-    return 0
-  fi
-  _api="https://gitee.com/api/v5/repos/${REPO_GITEE}/releases/latest"
-  [ "$SOURCE" = "github" ] && _api="https://api.github.com/repos/${REPO_GITHUB}/releases/latest"
-  resp=$(curl -fsSL --connect-timeout 8 "$_api" 2>/dev/null || true)
-  if [ -z "$resp" ] && [ "$SOURCE" != "github" ]; then
-    resp=$(curl -fsSL --connect-timeout 8 "https://api.github.com/repos/${REPO_GITHUB}/releases/latest" 2>/dev/null || true)
-  fi
-  [ -z "$resp" ] && err "无法从 Gitee/GitHub 获取最新版本信息（检查网络或用 --version 指定）"
-  ASSET_TAR=$(printf '%s' "$resp" | grep -o '"browser_download_url":[[:space:]]*"[^"]*ypanel-linux-'"${PKG_ARCH}"'\.tar\.gz"' | head -1 | sed 's/.*"\(https[^"]*\)"/\1/')
-  ASSET_SUM=$(printf '%s' "$resp" | grep -o '"browser_download_url":[[:space:]]*"[^"]*sha256sums\.txt"' | head -1 | sed 's/.*"\(https[^"]*\)"/\1/')
-  # Gitee Release 常缺大文件附件（CI runner 出口对 gitee 上传受限，附件由本地镜像脚本补传）：
-  # 资产不完整时回退 GitHub API 解析（GitHub Release 资产恒完整）
-  if { [ -z "$ASSET_TAR" ] || [ -z "$ASSET_SUM" ]; } && [ "$SOURCE" != "github" ]; then
-    warn "Gitee Release 资产不完整，回退 GitHub 源解析"
-    resp=$(curl -fsSL --connect-timeout 8 "https://api.github.com/repos/${REPO_GITHUB}/releases/latest" 2>/dev/null || true)
-    [ -z "$resp" ] && err "Release 资产不完整且 GitHub 不可达（缺 ypanel-linux-${PKG_ARCH}.tar.gz 或 sha256sums.txt）"
-    ASSET_TAR=$(printf '%s' "$resp" | grep -o '"browser_download_url":[[:space:]]*"[^"]*ypanel-linux-'"${PKG_ARCH}"'\.tar\.gz"' | head -1 | sed 's/.*"\(https[^"]*\)"/\1/')
-    ASSET_SUM=$(printf '%s' "$resp" | grep -o '"browser_download_url":[[:space:]]*"[^"]*sha256sums\.txt"' | head -1 | sed 's/.*"\(https[^"]*\)"/\1/')
-  fi
-  [ -n "$ASSET_TAR" ] && [ -n "$ASSET_SUM" ] || err "Release 资产不完整（缺 ypanel-linux-${PKG_ARCH}.tar.gz 或 sha256sums.txt）"
-}
-
-resolve_asset
-# auto 模式不再把 GitHub 直链改写为 gitee 域：gitee Release 附件可能缺大文件（镜像脚本未补传时
-# 缺失即 404）。需要国内加速时用 --source gitee 显式指定，并确保附件已由 deploy/mirror-release.sh 补全。
+# ---- 下载源选择（panel 与 node 共用同一 Release 包，内含 ypanel + ypagent） ----
+case "${SOURCE:-auto}" in
+  auto) SOURCES=(gitlab gitee github) ;;
+  gitlab|github) SOURCES=("$SOURCE") ;;
+  gitee)
+    SOURCES=(gitee)
+    # 兼容旧命令：指定 Gitee 查最新版失败可回退 GitHub；固定标签时只用 Gitee。
+    [ -n "$VERSION" ] || SOURCES+=(github)
+    ;;
+  *) err "未知安装源: $SOURCE（auto|gitlab|gitee|github）" ;;
+esac
+valid_tag() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; }
+[ -z "$VERSION" ] || valid_tag "$VERSION" || err "--version 必须是有效的发行标签（如 v0.9.51）"
 
 # ---- 可选：安装 Docker（与面板「容器→一键安装」同一套源清单） ----
 install_docker() {
@@ -275,30 +257,84 @@ install_docker() {
   log "Docker 安装完成：$(docker --version)"
 }
 
-[ "$MODE" = "panel" ] && [ "$WITH_DOCKER" = "1" ] && install_docker
-
 # ---- 下载与校验 ----
+command -v curl >/dev/null 2>&1 || err "未检测到 curl，请安装后重试"
+command -v sha256sum >/dev/null 2>&1 || err "未检测到 sha256sum，无法校验发行包"
 TMP_DIR=$(mktemp -d /tmp/ypanel-install.XXXXXX)
-TMP_TAR="${TMP_DIR}/ypanel-linux-${PKG_ARCH}.tar.gz"
-log "下载 YPanel ${VERSION:-最新版}（linux-${PKG_ARCH}）…"
-_GH_TAR=$(printf '%s' "$ASSET_TAR" | sed "s#https://gitee.com/${REPO_GITEE}/#https://github.com/${REPO_GITHUB}/#")
-_GH_SUM=$(printf '%s' "$ASSET_SUM" | sed "s#https://gitee.com/${REPO_GITEE}/#https://github.com/${REPO_GITHUB}/#")
-fetch() { # fetch <gitee_url> <github_url> <out_file>
-  case "$SOURCE" in
-    gitee)  curl -fSL --retry 2 --connect-timeout 10 -o "$3" "$1" ;;
-    github) curl -fSL --retry 2 --connect-timeout 10 -o "$3" "$2" ;;
-    *)      curl -fSL --retry 2 --connect-timeout 8 -o "$3" "$1" 2>/dev/null \
-       || curl -fSL --retry 2 --connect-timeout 10 -o "$3" "$2" ;;
-  esac
+PKG_NAME="ypanel-linux-${PKG_ARCH}.tar.gz"
+TMP_TAR="${TMP_DIR}/${PKG_NAME}"
+TMP_SUM="${TMP_DIR}/sha256sums.txt"
+cleanup_download() { rm -rf -- "$TMP_DIR"; }
+trap cleanup_download EXIT
+
+release_curl() {
+  curl -q -fSL --proto '=https' --proto-redir '=https' --connect-timeout 8 "$@"
 }
-fetch "$ASSET_TAR" "$_GH_TAR" "$TMP_TAR" || err "下载失败：$ASSET_TAR"
-if curl -fsSL --connect-timeout 8 -o "${TMP_DIR}/sha256sums.txt" "$_GH_SUM" 2>/dev/null \
-   || curl -fsSL --connect-timeout 8 -o "${TMP_DIR}/sha256sums.txt" "$ASSET_SUM" 2>/dev/null; then
-  (cd "$TMP_DIR" && sha256sum -c sha256sums.txt --ignore-missing >/dev/null 2>&1) \
-    || err "sha256 校验失败（下载不完整或源被篡改），已中止"
-  log "sha256 校验通过"
-else
-  warn "未获取到 sha256sums.txt，跳过校验"
+
+download_from_source() {
+  local source="$1" tag="$VERSION" api metadata base digest
+  local tag_field='"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)"'
+  case "$source" in
+    gitlab) api="${GITLAB_BASE}/api/v4/projects/yudream%2Fypanel/releases/permalink/latest" ;;
+    gitee)  api="https://gitee.com/api/v5/repos/${REPO_GITEE}/releases/latest" ;;
+    github) api="https://api.github.com/repos/${REPO_GITHUB}/releases/latest" ;;
+  esac
+
+  if [ -z "$tag" ]; then
+    if metadata=$(release_curl --max-time 20 "$api") && [[ "$metadata" =~ $tag_field ]]; then
+      tag="${BASH_REMATCH[1]}"
+    fi
+    if ! valid_tag "$tag"; then
+      warn "$source：无法获取最新发行标签"
+      return 1
+    fi
+  fi
+
+  # 两个文件都绑定到选中的标签。GitLab 的 Release 直链与 GitHub/Gitee 不同。
+  case "$source" in
+    gitlab) base="${GITLAB_REPO}/-/releases/${tag}/downloads" ;;
+    gitee)  base="https://gitee.com/${REPO_GITEE}/releases/download/${tag}" ;;
+    github) base="https://github.com/${REPO_GITHUB}/releases/download/${tag}" ;;
+  esac
+  if ! release_curl --max-time 30 -o "$TMP_SUM" "$base/sha256sums.txt"; then
+    warn "$source $tag：未能下载 sha256sums.txt"
+    return 1
+  fi
+  # 只校验当前架构的确切文件名；不让清单中的其他路径交给 sha256sum 读取。
+  if ! digest=$(awk -v name="$PKG_NAME" '
+    $2 == name || $2 == "*" name {
+      if (++count > 1 || NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-fA-F]+$/) exit 1
+      hash = $1
+    }
+    END { if (count != 1 || hash == "") exit 1; print hash }
+  ' "$TMP_SUM"); then
+    warn "$source $tag：sha256sums.txt 未提供有效且唯一的 $PKG_NAME 摘要"
+    return 1
+  fi
+
+  log "从 $source 下载 YPanel $tag（linux-${PKG_ARCH}）…"
+  if ! release_curl --retry 1 --max-time 600 --speed-time 30 --speed-limit 1024 -o "$TMP_TAR" "$base/$PKG_NAME"; then
+    warn "$source $tag：发行包下载失败"
+    return 1
+  fi
+  if ! printf '%s  %s\n' "$digest" "$PKG_NAME" | (cd "$TMP_DIR" && sha256sum -c --status); then
+    warn "$source $tag：发行包 SHA-256 校验失败，不使用此包"
+    return 1
+  fi
+  log "$source $tag：SHA-256 校验通过"
+}
+
+download_package() {
+  local source
+  for source in "${SOURCES[@]}"; do
+    if download_from_source "$source"; then return 0; fi
+  done
+  err "无法下载并校验 Linux-${PKG_ARCH} 发行包（已尝试：${SOURCES[*]}）"
+}
+download_package
+
+if [ "$MODE" = "panel" ] && [ "$WITH_DOCKER" = "1" ]; then
+  install_docker
 fi
 
 # ---- 面板升级通道 ----
@@ -322,7 +358,7 @@ if [ "$MODE" = "node" ]; then
     if [ -n "$PAIR_PID" ]; then kill -KILL "$PAIR_PID" 2>/dev/null || true; fi
     if [ -n "$PAIR_DIR" ]; then rm -rf "$PAIR_DIR"; fi
   }
-  trap cleanup_node_pair EXIT
+  trap 'cleanup_node_pair; cleanup_download' EXIT
   # 旧布局兼容：早期手工部署把二进制直接放在 $NODE_DIR（文件），迁移为目录布局
   if [ -f "$NODE_DIR" ]; then
     warn "检测到旧布局（$NODE_DIR 为文件），迁移为 ${NODE_DIR}.old-bin"

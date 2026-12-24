@@ -1,4 +1,4 @@
-"""隔离执行真实安装脚本；下载、systemd 与目标目录均使用临时替身。
+"""隔离执行真实安装脚本；发行源、systemd 与目标目录均使用临时替身。
 
 python3 -B -m unittest discover -s deploy -p 'quick_start_test.py' -v
 可选 YPANEL_TEST_AGENT_BIN=/path/to/ypagent 验证真实 agent 的安装后配对。
@@ -20,9 +20,25 @@ import unittest
 
 
 SCRIPT = Path(__file__).with_name("quick_start.sh")
+VERSION = "v0.9.51"
+LATEST = {
+    "gitlab": "https://gitlab.yudream.online/api/v4/projects/yudream%2Fypanel/releases/permalink/latest",
+    "gitee": "https://gitee.com/api/v5/repos/mcyudream/ypanel/releases/latest",
+    "github": "https://api.github.com/repos/mcyudream/YPanel/releases/latest",
+}
+RELEASE = {
+    "gitlab": "https://gitlab.yudream.online/yudream/ypanel/-/releases/{version}/downloads",
+    "gitee": "https://gitee.com/mcyudream/ypanel/releases/download/{version}",
+    "github": "https://github.com/mcyudream/YPanel/releases/download/{version}",
+}
 
 
-class NodeInstallTest(unittest.TestCase):
+def asset_urls(source, version=VERSION, arch="amd64"):
+    base = RELEASE[source].format(version=version)
+    return [f"{base}/sha256sums.txt", f"{base}/ypanel-linux-{arch}.tar.gz"]
+
+
+class QuickStartTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="ypanel-install-test-")
         self.addCleanup(self.temp.cleanup)
@@ -39,8 +55,9 @@ class NodeInstallTest(unittest.TestCase):
         for key in ("YPANEL_CORE_URL", "YPANEL_PAIR_CODE", "YPANEL_NODE_NAME", "YPANEL_AGENT_DATA", "YPANEL_AGENT_TOKEN"):
             self.env.pop(key, None)
         self.command("id", 'print("0")')
-        self.command("uname", 'print("x86_64")')
+        self.command("uname", 'import os; print(os.environ.get("TEST_ARCH", "x86_64"))')
         self.command("sleep", 'import time; time.sleep(0.03)')
+        self.command("journalctl", 'print("安全入口已自动生成 /fixtureentry")')
         self.command("systemctl", '''
 import os, sys
 from pathlib import Path
@@ -55,13 +72,25 @@ if args[0] == "restart":
 if args[0] == "cat": sys.exit(0 if (root / "etc/systemd/system/ypagent.service").exists() else 1)
 ''')
         self.command("curl", '''
-import os, shutil, sys
+import json, os, sys
 from pathlib import Path
+root = Path(os.environ["TEST_ROOT"])
 args = sys.argv[1:]
-target = args[args.index("-o") + 1]
-filename = "sha256sums.txt" if "sha256sums.txt" in args[-1] else "ypanel-linux-amd64.tar.gz"
-shutil.copyfile(Path(os.environ["TEST_ROOT"]) / filename, target)
+with (root / "curl.log").open("a") as log:
+    log.write(args[-1] + "\\n")
+fixture = json.loads((root / "curl-fixtures.json").read_text()).get(args[-1])
+if fixture is None: sys.exit(22)
+data = (root / fixture["file"]).read_bytes() if "file" in fixture else fixture["body"].encode()
+if "-o" in args:
+    Path(args[args.index("-o") + 1]).write_bytes(data)
+else:
+    sys.stdout.buffer.write(data)
 ''')
+        self.curl_fixtures = {
+            "http://127.0.0.1:8880/health": {"body": json.dumps({"version": VERSION}, separators=(",", ":"))},
+            "https://ifconfig.me": {"body": "192.0.2.10"},
+        }
+        self.release("gitlab")
         self.package(self.fake_agent())
 
     def command(self, name, source):
@@ -100,17 +129,26 @@ target.chmod(0o600)
 if kind == "legacy": time.sleep(30)
 ''').encode()
 
-    def package(self, agent):
-        archive = self.root / "ypanel-linux-amd64.tar.gz"
+    def release(self, source, version=VERSION, arch="amd64"):
+        self.curl_fixtures[LATEST[source]] = {"body": json.dumps({"tag_name": version}, indent=2)}
+        sums, archive = asset_urls(source, version, arch)
+        self.curl_fixtures[sums] = {"file": "sha256sums.txt"}
+        self.curl_fixtures[archive] = {"file": f"ypanel-linux-{arch}.tar.gz"}
+
+    def package(self, agent, arch="amd64"):
+        archive = self.root / f"ypanel-linux-{arch}.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
-            entry = tarfile.TarInfo("ypagent")
-            entry.mode, entry.size = 0o755, len(agent)
-            tar.addfile(entry, io.BytesIO(agent))
+            for name, content in (("ypagent", agent), ("ypanel", b"#!/bin/sh\nexit 0\n")):
+                entry = tarfile.TarInfo(name)
+                entry.mode, entry.size = 0o755, len(content)
+                tar.addfile(entry, io.BytesIO(content))
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         (self.root / "sha256sums.txt").write_text(f"{digest}  {archive.name}\n")
 
-    def run_install(self, *args, ok=True):
-        result = subprocess.run(["bash", str(self.script), "--mode", "node", "--version", "v-test", *args],
+    def run_install(self, *args, ok=True, version=VERSION, mode="node"):
+        (self.root / "curl-fixtures.json").write_text(json.dumps(self.curl_fixtures))
+        pinned = ["--version", version] if version is not None else []
+        result = subprocess.run(["bash", str(self.script), "--mode", mode, *pinned, *args],
                                 env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                 start_new_session=True, timeout=12)
         if ok:
@@ -130,6 +168,10 @@ if kind == "legacy": time.sleep(30)
     def actions(self):
         return (self.root / "systemctl.log").read_text()
 
+    def requests(self):
+        path = self.root / "curl.log"
+        return path.read_text().splitlines() if path.exists() else []
+
     def test_install_without_pairing(self):
         result = self.run_install()
         self.assertIn("待配对", result.stdout)
@@ -140,6 +182,88 @@ if kind == "legacy": time.sleep(30)
         self.assertNotIn("restart", self.actions())
         unit = (self.root / "etc/systemd/system/ypagent.service").read_text()
         self.assertIn("ConditionPathExists=", unit)
+
+    def test_gitlab_source_uses_gitlab_release_assets(self):
+        self.run_install("--source", "gitlab")
+        self.assertEqual(self.requests(), asset_urls("gitlab"))
+
+    def test_panel_latest_prefers_gitlab(self):
+        result = self.run_install("--password", "fixture-password", version=None, mode="panel")
+        self.assertEqual(self.requests()[:3], [LATEST["gitlab"], *asset_urls("gitlab")])
+        self.assertNotIn(LATEST["gitee"], self.requests())
+        self.assertIn(f"YPanel 安装完成（版本 {VERSION}）", result.stdout)
+        self.assertIn("enable --now ypanel", self.actions())
+        self.assertTrue((self.root / "usr/local/bin/ypanel").is_symlink())
+
+    def test_gitlab_latest_selects_arm64(self):
+        self.env["TEST_ARCH"] = "aarch64"
+        self.release("gitlab", arch="arm64")
+        self.package(self.fake_agent(), arch="arm64")
+        self.run_install("--source", "gitlab", version=None)
+        self.assertEqual(self.requests(), [LATEST["gitlab"], *asset_urls("gitlab", arch="arm64")])
+
+    def test_latest_falls_back_from_gitlab_metadata_to_gitee(self):
+        del self.curl_fixtures[LATEST["gitlab"]]
+        self.release("gitee", version="v0.9.43")
+        self.run_install(version=None)
+        self.assertEqual(self.requests(), [LATEST["gitlab"], LATEST["gitee"], *asset_urls("gitee", "v0.9.43")])
+
+    def test_latest_falls_back_after_download_failure(self):
+        del self.curl_fixtures[asset_urls("gitlab")[1]]
+        self.release("gitee", version="v0.9.43")
+        del self.curl_fixtures[asset_urls("gitee", "v0.9.43")[0]]
+        self.release("github")
+        self.run_install("--source", "auto", version=None)
+        self.assertEqual(self.requests(), [LATEST["gitlab"], *asset_urls("gitlab"),
+                                           LATEST["gitee"], asset_urls("gitee", "v0.9.43")[0],
+                                           LATEST["github"], *asset_urls("github")])
+
+    def test_pinned_fallback_keeps_version_without_querying_latest(self):
+        version = "v0.9.49"
+        self.release("gitee", version=version)
+        del self.curl_fixtures[asset_urls("gitee", version)[1]]
+        self.release("github", version=version)
+        self.run_install(version=version)
+        self.assertEqual(self.requests(), [asset_urls("gitlab", version)[0],
+                                           *asset_urls("gitee", version), *asset_urls("github", version)])
+
+    def test_explicit_gitee_still_supports_pinned_install(self):
+        self.release("gitee")
+        self.run_install("--source", "gitee")
+        self.assertEqual(self.requests(), asset_urls("gitee"))
+
+    def test_explicit_gitee_latest_retains_github_fallback(self):
+        self.release("github")
+        self.run_install("--source", "gitee", version=None)
+        self.assertEqual(self.requests(), [LATEST["gitee"], LATEST["github"], *asset_urls("github")])
+
+    def test_explicit_gitlab_integrity_failure_never_installs_or_switches_source(self):
+        self.release("github")
+        (self.root / "sha256sums.txt").write_text(f"{'0' * 64}  ypanel-linux-amd64.tar.gz\n")
+        result = self.run_install("--source", "gitlab", ok=False)
+        self.assertIn("SHA-256 校验失败", result.stdout)
+        self.assertEqual(self.requests(), asset_urls("gitlab"))
+        self.assertFalse((self.root / "opt/ypagent").exists())
+        self.assertFalse((self.root / "systemctl.log").exists())
+        self.assertEqual(list((self.root / "tmp").iterdir()), [])
+
+    def test_fallback_requires_checksum_entry_for_target_arch(self):
+        self.release("gitee")
+        self.curl_fixtures[asset_urls("gitlab")[0]] = {"body": f"{'0' * 64}  ypanel-linux-arm64.tar.gz\n"}
+        self.run_install()
+        self.assertEqual(self.requests(), [asset_urls("gitlab")[0], *asset_urls("gitee")])
+
+    def test_auto_does_not_mix_checksums_across_sources(self):
+        self.release("github")
+        self.curl_fixtures[asset_urls("gitlab")[0]] = {"body": f"{'0' * 64}  ypanel-linux-amd64.tar.gz\n"}
+        result = self.run_install()
+        self.assertIn("gitlab v0.9.51：发行包 SHA-256 校验失败", result.stdout)
+        self.assertEqual(self.requests(), [*asset_urls("gitlab"), asset_urls("gitee")[0], *asset_urls("github")])
+
+    def test_invalid_source_or_tag_fails_before_network(self):
+        self.run_install("--source", "other", ok=False)
+        self.run_install(version="../main", ok=False)
+        self.assertEqual(self.requests(), [])
 
     def test_reinstall_preserves_existing_pairing(self):
         path = self.credentials()
