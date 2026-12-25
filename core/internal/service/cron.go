@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -15,13 +16,15 @@ import (
 
 	"github.com/ypanel/core/internal/agentclient"
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/core/internal/wsbus"
 	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
 )
 
-// urlSafePattern cron curl 类型的 URL 白名单（http/https，无引号/分号等 shell 敏感字符）。
+// URL 探活仅接受 HTTP(S) 地址，执行时另按参数转义。
 var urlSafePattern = regexp.MustCompile(`^https?://[a-zA-Z0-9._~:/?#\[\]@!$&'()*+,;=%-]{1,500}$`)
+var cronContainerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 // Cron 计划任务调度器：core 侧调度，执行经 agent 受控 exec。
 type Cron struct {
@@ -31,101 +34,248 @@ type Cron struct {
 	DBSvc     *DatabaseService
 	BackupSrv *BackupService       // 目录/compose 备份（M34）
 	Certs     *CertificateService  // 证书续期任务（M36）
-	Notif     *NotificationService // 任务失败站内/webhook 告警（M36）
+	Notif     *NotificationService // 计划任务失败站内通知
+	RBAC      *rbac.Service
+	Security  *SecuritySettingsService
 
-	mu      sync.Mutex
-	inner   *cron.Cron
-	entries map[uint]cron.EntryID
-	running sync.Map // taskID → struct{}（防同任务并发）
+	mu        sync.Mutex
+	inner     *cron.Cron
+	entries   map[uint]scheduledEntry
+	running   sync.Map // task ID → struct{}
+	ctx       context.Context
+	cancel    context.CancelFunc
+	startedAt time.Time
 }
 
 // logOutputCap 执行记录输出上限（64KB，尾部截取）。
 const logOutputCap = 64 * 1024
 
-// NewCron 创建调度器。
-func NewCron(db *gorm.DB, nodes *NodeService) *Cron {
-	return &Cron{db: db, nodes: nodes, entries: map[uint]cron.EntryID{}}
+type scheduledEntry struct {
+	id         cron.EntryID
+	expression string
 }
 
-// Start 装载全部启用任务并启动调度。
-func (c *Cron) Start() error {
-	c.inner = cron.New(cron.WithChain(cron.Recover(cron.DefaultLogger), cron.SkipIfStillRunning(cron.DefaultLogger)))
-	if err := c.loadAll(); err != nil {
+var errScheduleBusy = errs.New(errs.CodeConflict, "error.taskRunning", "任务正在运行")
+
+// NewCron 创建调度器。
+func NewCron(db *gorm.DB, nodes *NodeService) *Cron {
+	return &Cron{db: db, nodes: nodes, entries: map[uint]scheduledEntry{}, ctx: context.Background()}
+}
+
+// Start 恢复运行记录并启动计划任务与工作流的共用调度器。
+func (c *Cron) Start(parent context.Context) error {
+	c.startedAt = time.Now().UTC()
+	c.ctx, c.cancel = context.WithCancel(parent)
+	if err := c.recoverAutomationRuns(c.startedAt); err != nil {
+		c.cancel()
 		return err
 	}
+	c.inner = cron.New(cron.WithChain(cron.Recover(cron.DefaultLogger), cron.SkipIfStillRunning(cron.DefaultLogger)))
+	if err := c.loadAll(); err != nil {
+		c.cancel()
+		return err
+	}
+	if _, err := c.inner.AddFunc("@every 5s", func() {
+		if err := c.pollScheduled(time.Now()); err != nil {
+			slog.Error("计划触发检查失败", "err", err)
+		}
+	}); err != nil {
+		c.cancel()
+		return err
+	}
+	if err := c.pollScheduled(c.startedAt); err != nil {
+		slog.Warn("计划触发初始检查失败", "err", err)
+	}
 	c.inner.Start()
-	slog.Info("cron 调度器已启动")
+	slog.Info("计划任务调度器已启动")
 	return nil
 }
 
-// Stop 停止调度（等待在跑任务收尾由 ctx/超时兜底）。
 func (c *Cron) Stop() {
+	if c.cancel != nil {
+		c.cancel()
+	}
 	if c.inner != nil {
 		c.inner.Stop()
 	}
 }
 
-// loadAll 清空并重载全部启用任务。
 func (c *Cron) loadAll() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for id, entry := range c.entries {
-		c.inner.Remove(entry)
-		delete(c.entries, id)
+	if c.inner == nil {
+		return nil
 	}
 	var tasks []model.CronTask
-	if err := c.db.Where("enabled = ?", true).Find(&tasks).Error; err != nil {
+	if err := c.db.Select("id", "cron", "schedule_zone").
+		Where("enabled = ? AND schedule_kind IN ?", true, []string{scheduleCron, ""}).Find(&tasks).Error; err != nil {
 		return err
 	}
-	for i := range tasks {
-		t := tasks[i]
-		entry, err := c.inner.AddFunc(t.Cron, func() {
-			c.RunTask(&t, "cron")
-		})
-		if err != nil {
-			// 单条表达式非法不阻塞整体；保存入口已校验，此处兜底记录
-			slog.Warn("cron 表达式装载失败", "task", t.Name, "err", err)
+	active := make(map[uint]bool, len(tasks))
+	for _, t := range tasks {
+		active[t.ID] = true
+		expr := cronExpression(t.Cron, t.ScheduleZone)
+		if current, ok := c.entries[t.ID]; ok {
+			if current.expression == expr {
+				continue
+			}
+			c.inner.Remove(current.id)
+			delete(c.entries, t.ID)
+		}
+		// 校验旧数据库留下的表达式，避免内联时区缺少时间字段导致解析异常。
+		if err := setSchedule(&t, dto.ScheduleSpec{Kind: scheduleCron, Cron: t.Cron, TimeZone: t.ScheduleZone}); err != nil {
+			slog.Warn("Cron 表达式装载失败", "id", t.ID, "err", err)
 			continue
 		}
-		c.entries[t.ID] = entry
+		entryID, err := c.inner.AddFunc(expr, func() { c.runCronEntry(t.ID, expr) })
+		if err != nil {
+			slog.Warn("Cron 表达式装载失败", "id", t.ID, "err", err)
+			continue
+		}
+		c.entries[t.ID] = scheduledEntry{id: entryID, expression: expr}
+	}
+	for id, entry := range c.entries {
+		if !active[id] {
+			c.inner.Remove(entry.id)
+			delete(c.entries, id)
+		}
 	}
 	return nil
 }
 
-// Reload 任务变更后重载。
-func (c *Cron) Reload() {
+func (c *Cron) reload() {
 	if err := c.loadAll(); err != nil {
-		slog.Error("cron 重载失败", "err", err)
+		slog.Error("计划任务重载失败", "err", err)
 	}
 }
 
-// RunTask 执行一次任务（cron 触发或手动），落执行记录；同任务运行中则跳过。
-func (c *Cron) RunTask(t *model.CronTask, trigger string) {
-	if _, busy := c.running.LoadOrStore(t.ID, struct{}{}); busy {
-		slog.Warn("cron 任务仍在运行，跳过本次触发", "task", t.Name)
+func (c *Cron) runCronEntry(id uint, expression string) {
+	var t model.CronTask
+	if err := c.db.First(&t, id).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			slog.Error("读取周期任务失败", "id", id, "err", err)
+		}
 		return
 	}
-	defer c.running.Delete(t.ID)
+	if cronExpression(t.Cron, t.ScheduleZone) != expression {
+		return
+	}
+	if _, err := c.queueRun(id, scheduleCron, 0, t.ScheduleVersion, time.Now()); err != nil && !errors.Is(err, errScheduleBusy) {
+		slog.Error("周期任务入队失败", "id", id, "err", err)
+	}
+}
 
-	// M55 目标节点：shell/script 类任务在指定节点执行；db/site 备份等自带目标语义仍由面板驱动
-	execNode := "local"
-	if t.Type == "shell" || t.Type == "script" {
-		execNode = normalizeNodeID(t.NodeID)
+func cronTargetNode(t model.CronTask) string {
+	switch t.Type {
+	case "", "shell", "script", workflowTask:
+		return normalizeNodeID(t.NodeID)
+	default:
+		return "local"
 	}
-	node, err := c.nodes.ByID(execNode)
-	if err != nil {
-		slog.Error("cron 取节点失败", "node", execNode, "err", err)
+}
+
+// queueRun 原子提交触发状态和运行记录，持有任务锁直至执行收尾。
+func (c *Cron) queueRun(id uint, trigger string, actorID, version uint, now time.Time) (*model.CronTaskLog, error) {
+	if err := c.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, running := c.running.LoadOrStore(id, struct{}{}); running {
+		return nil, errScheduleBusy
+	}
+	var t model.CronTask
+	var row *model.CronTaskLog
+	err := c.db.Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&model.CronTask{}).Where("id = ? AND schedule_version = ?", id, version)
+		values := map[string]any{"schedule_version": gorm.Expr("schedule_version")}
+		if trigger != scheduleManual {
+			q = q.Where("enabled = ?", true)
+			if trigger == scheduleCron {
+				q = q.Where("schedule_kind IN ?", []string{scheduleCron, ""})
+			} else {
+				q = q.Where("schedule_kind = ?", trigger)
+			}
+		}
+		switch trigger {
+		case scheduleOnce:
+			q = q.Where("schedule_status = ? AND run_at <= ?", scheduleWaiting, now.UTC())
+			values["schedule_status"] = scheduleTriggered
+		case scheduleIdle:
+			q = q.Where("idle_fired_at IS NULL")
+			values["idle_fired_at"], values["schedule_status"] = now.UTC(), scheduleTriggered
+		}
+		// SQLite 的首条语句直接领取写锁，避免读事务升级时与其他任务写入冲突。
+		if res := q.UpdateColumns(values); res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		if err := tx.First(&t, id).Error; err != nil {
+			return err
+		}
+		if trigger != scheduleManual {
+			actorID = t.OwnerID
+		}
+		row = &model.CronTaskLog{
+			TaskID: t.ID, TaskName: t.Name, Trigger: trigger, StartAt: now, Status: TaskRunning,
+			NodeID: cronTargetNode(t), Workflow: t.Type == workflowTask, ActorID: actorID,
+		}
+		if row.Workflow {
+			steps, err := workflowSteps(t)
+			if err != nil {
+				return err
+			}
+			row.Steps, err = workflowInitialSteps(steps)
+			if err != nil {
+				return err
+			}
+		}
+		return tx.Create(row).Error
+	})
+	if err != nil || row == nil {
+		c.running.Delete(id)
+		return nil, err
+	}
+	go c.executeRun(t, *row)
+	return row, nil
+}
+
+func (c *Cron) executeRun(t model.CronTask, row model.CronTaskLog) {
+	defer c.running.Delete(t.ID)
+	var output string
+	var runErr error
+	defer func() {
+		if v := recover(); v != nil {
+			slog.Error("计划任务执行异常", "id", t.ID, "runId", row.ID)
+			runErr = fmt.Errorf("后台执行异常")
+		}
+		c.finishRun(t, row, output, runErr)
+	}()
+	if row.Workflow {
+		ctx, cancel := context.WithTimeout(c.ctx, 60*time.Minute)
+		defer cancel()
+		output, runErr = c.executeWorkflow(ctx, t, row)
 		return
+	}
+	if row.ActorID != 0 {
+		caller, err := c.currentAutomationCaller(c.ctx, row.ActorID)
+		if err != nil {
+			runErr = err
+			return
+		}
+		if runErr = c.authorizeCronTask(caller, t); runErr != nil {
+			return
+		}
+	}
+	output, runErr = c.executeCronTask(c.ctx, &t)
+}
+
+func (c *Cron) executeCronTask(ctx context.Context, t *model.CronTask) (string, error) {
+	if c.Security != nil && c.Security.DangerLockEnabled() && cronTaskDangerous(t.Type) {
+		return "", errs.New(errs.CodeForbidden, "error.dangerLock", "危险操作锁定已开启，任务未执行")
+	}
+	node, err := c.nodes.ByID(cronTargetNode(*t))
+	if err != nil {
+		return "", err
 	}
 	ac := agentclient.New(node.BaseURL, node.Token)
-
-	start := time.Now()
-	now := start
-	logRow := &model.CronTaskLog{TaskID: t.ID, TaskName: t.Name, Trigger: trigger, StartAt: start}
-	if err := c.db.Create(logRow).Error; err != nil {
-		slog.Error("cron 执行记录创建失败", "err", err)
-		return
-	}
 
 	// B4：任务类型分支（shell 为默认；其余类型由内部服务执行或按 payload 组装命令）
 	var output string
@@ -144,7 +294,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 			break
 		}
 		var res map[string]any
-		res, execErr = c.DBSvc.CreateBackup(context.Background(), payload.DbId,
+		res, execErr = c.DBSvc.CreateBackup(ctx, payload.DbId,
 			BackupUploadOpts{StorageAccountID: payload.StorageAccountID, Keep: payload.Keep})
 		output = fmt.Sprintf("备份完成: %v", res["file"])
 		if k, ok := res["remoteKey"]; ok {
@@ -162,7 +312,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 			break
 		}
 		var res map[string]any
-		res, execErr = c.SiteBk.Backup(context.Background(), payload.SiteName,
+		res, execErr = c.SiteBk.Backup(ctx, payload.SiteName,
 			BackupUploadOpts{StorageAccountID: payload.StorageAccountID, Keep: payload.Keep})
 		output = fmt.Sprintf("站点备份完成: %v", res["file"])
 		if k, ok := res["remoteKey"]; ok {
@@ -181,7 +331,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 			break
 		}
 		var res map[string]any
-		res, execErr = c.BackupSrv.DirBackup(context.Background(), payload.SrcDir, payload.Name,
+		res, execErr = c.BackupSrv.DirBackup(ctx, payload.SrcDir, payload.Name,
 			BackupUploadOpts{StorageAccountID: payload.StorageAccountID, Keep: payload.Keep})
 		output = fmt.Sprintf("目录备份完成: %v", res["file"])
 		if k, ok := res["remoteKey"]; ok {
@@ -199,7 +349,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 			break
 		}
 		var res map[string]any
-		res, execErr = c.BackupSrv.ComposeBackup(context.Background(), payload.Project,
+		res, execErr = c.BackupSrv.ComposeBackup(ctx, payload.Project,
 			BackupUploadOpts{StorageAccountID: payload.StorageAccountID, Keep: payload.Keep})
 		output = fmt.Sprintf("编排备份完成: %v", res["file"])
 		if k, ok := res["remoteKey"]; ok {
@@ -221,11 +371,12 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 				execErr = fmt.Errorf("URL 不合法: %s", u)
 				break
 			}
-			parts = append(parts, fmt.Sprintf(`printf '%%s %%s\n' "$(curl -sS -o /dev/null -m 10 -w '%%{http_code}' '%s')" '%s'`, u, u))
+			quoted := shQuote(u)
+			parts = append(parts, fmt.Sprintf(`printf '%%s %%s\n' "$(curl -g -sS -o /dev/null -m 10 -w '%%{http_code}' -- %s)" %s`, quoted, quoted))
 		}
 		if execErr == nil {
 			var res *dto.ExecResp
-			res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, context.Background(),
+			res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx,
 				"POST", "/agent/v1/exec", &dto.ExecReq{Command: strings.Join(parts, "; "), TimeoutSecs: t.TimeoutSecs})
 			if res != nil {
 				output, timedOut, exitFail = res.Output, res.TimedOut, res.ExitCode != 0
@@ -234,7 +385,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 	case "cut_website_log":
 		// M36：网站日志切割（ypanel-nginx 容器内轮转 + reopen）
 		var res *dto.ExecResp
-		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, context.Background(),
+		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx,
 			"POST", "/agent/v1/exec", &dto.ExecReq{Command: `docker exec ypanel-nginx sh -c 'cd /var/log/nginx 2>/dev/null || exit 0; d=$(date +%Y%m%d); for f in *.log; do [ -s "$f" ] && mv "$f" "$f.$d" && gzip -f "$f.$d"; done; nginx -s reopen 2>/dev/null || kill -USR1 1'`, TimeoutSecs: t.TimeoutSecs})
 		if res != nil {
 			output, timedOut, exitFail = "日志已轮转并 reopen", res.TimedOut, res.ExitCode != 0
@@ -242,7 +393,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 	case "clean":
 		// M36：系统清理（docker 三类 prune + /tmp 旧文件）
 		var res *dto.ExecResp
-		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, context.Background(),
+		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx,
 			"POST", "/agent/v1/exec", &dto.ExecReq{Command: `echo "== image prune"; docker image prune -f; echo "== container prune"; docker container prune -f; echo "== builder prune"; docker builder prune -f; echo "== /tmp"; find /tmp -type f -mtime +7 -delete 2>/dev/null; echo done`, TimeoutSecs: t.TimeoutSecs})
 		if res != nil {
 			output, timedOut, exitFail = res.Output, res.TimedOut, res.ExitCode != 0
@@ -257,7 +408,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 			execErr = fmt.Errorf("证书服务未就绪")
 			break
 		}
-		out, err := c.Certs.RenewTask(context.Background(), payload.CertId)
+		out, err := c.Certs.RenewTask(ctx, payload.CertId)
 		if err != nil {
 			execErr = err
 			break
@@ -273,8 +424,12 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 			execErr = fmt.Errorf("不支持的容器操作: %s", payload.Action)
 			break
 		}
+		if !cronContainerName.MatchString(payload.Container) {
+			execErr = fmt.Errorf("容器名称无效")
+			break
+		}
 		var res *dto.ExecResp
-		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, context.Background(),
+		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx,
 			"POST", "/agent/v1/exec", &dto.ExecReq{Command: fmt.Sprintf("docker %s %s", payload.Action, payload.Container), TimeoutSecs: t.TimeoutSecs})
 		if res != nil {
 			output, timedOut, exitFail = res.Output, res.TimedOut, res.ExitCode != 0
@@ -295,7 +450,7 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 		}
 		if execErr == nil {
 			var res *dto.ExecResp
-			res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, context.Background(),
+			res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx,
 				"POST", "/agent/v1/exec", &dto.ExecReq{Command: content, TimeoutSecs: t.TimeoutSecs})
 			if res != nil {
 				output, timedOut, exitFail = res.Output, res.TimedOut, res.ExitCode != 0
@@ -303,62 +458,83 @@ func (c *Cron) RunTask(t *model.CronTask, trigger string) {
 		}
 	default:
 		var res *dto.ExecResp
-		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, context.Background(),
+		res, execErr = agentclient.DoJSON[dto.ExecReq, dto.ExecResp](ac, ctx,
 			"POST", "/agent/v1/exec", &dto.ExecReq{Command: t.Command, TimeoutSecs: t.TimeoutSecs})
 		if res != nil {
 			output, timedOut, exitFail = res.Output, res.TimedOut, res.ExitCode != 0
 		}
 	}
 
-	end := time.Now()
-	logRow.EndAt = &end
-	logRow.DurationMs = end.Sub(start).Milliseconds()
 	if execErr != nil {
-		logRow.Success = false
-		logRow.Output = tail(execErr.Error(), logOutputCap)
-	} else {
-		logRow.Success = !timedOut && !exitFail
-		logRow.Output = tail(output, logOutputCap)
+		return "", execErr
 	}
-	if err := c.db.Model(logRow).Updates(map[string]any{
-		"end_at": logRow.EndAt, "duration_ms": logRow.DurationMs,
-		"success": logRow.Success, "output": logRow.Output,
-	}).Error; err != nil {
-		slog.Error("cron 执行记录更新失败", "err", err)
+	if timedOut {
+		return output, fmt.Errorf("任务执行超时")
 	}
-	lastSuccess := logRow.Success
-	if err := c.db.Model(&model.CronTask{}).Where("id = ?", t.ID).
-		Updates(map[string]any{"last_run_at": now, "last_success": lastSuccess}).Error; err != nil {
-		slog.Error("cron 任务状态更新失败", "err", err)
+	if exitFail {
+		return output, fmt.Errorf("任务返回非零退出码")
 	}
-	if !logRow.Success {
-		slog.Warn("cron 任务执行失败", "task", t.Name, "trigger", trigger, "output", firstLine(logRow.Output))
-		// M36：失败告警（站内通知，随既有 webhook 渠道外发）
-		if c.Notif != nil {
-			c.Notif.Push("error", fmt.Sprintf("计划任务失败: %s", t.Name),
-				fmt.Sprintf("触发: %s\n原因: %s", trigger, firstLine(logRow.Output)))
+	return output, nil
+}
+
+func cronTaskDangerous(typ string) bool {
+	switch typ {
+	case "", "shell", "script", "clean", "container_op":
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Cron) finishRun(t model.CronTask, row model.CronTaskLog, output string, err error) {
+	end := time.Now()
+	status := TaskSuccess
+	if err != nil {
+		status = TaskFailed
+		if c.ctx.Err() != nil {
+			status = "interrupted"
 		}
+		if output != "" {
+			output += "\n"
+		}
+		output += err.Error()
 	}
-	// B7：任务事件推送（WS 总线）
-	typ := "success"
-	title := fmt.Sprintf("计划任务完成: %s", t.Name)
-	if !logRow.Success {
-		typ = "failed"
-		title = fmt.Sprintf("计划任务失败: %s", t.Name)
+	output = tail(maskAIText(output), logOutputCap)
+	if err := c.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&row).Updates(map[string]any{
+			"end_at": end, "duration_ms": end.Sub(row.StartAt).Milliseconds(),
+			"success": status == TaskSuccess, "output": output, "status": status,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.CronTask{}).Where("id = ?", t.ID).
+			UpdateColumns(map[string]any{"last_run_at": row.StartAt, "last_success": status == TaskSuccess}).Error
+	}); err != nil {
+		slog.Error("计划任务执行结果保存失败", "id", t.ID, "runId", row.ID, "err", err)
 	}
-	wsbus.Default.Publish("task", typ, title, map[string]any{
-		"taskId": t.ID, "name": t.Name, "trigger": trigger, "success": logRow.Success,
+	if row.Workflow {
+		// 私有工作流只通过鉴权接口提供步骤日志。
+		return
+	}
+	if status != TaskSuccess && c.Notif != nil {
+		c.Notif.Push("error", "计划任务失败: "+t.Name, fmt.Sprintf("触发: %s\n原因: %s", row.Trigger, lastLine(output)))
+	}
+	title := "计划任务完成: " + t.Name
+	event := "success"
+	if status != TaskSuccess {
+		title = "计划任务失败: " + t.Name
+		event = "failed"
+	}
+	wsbus.Default.Publish("task", event, title, map[string]any{
+		"taskId": t.ID, "name": t.Name, "trigger": row.Trigger, "success": status == TaskSuccess,
 	})
 }
 
-// RunNow 手动立即执行（异步）。
-func (c *Cron) RunNow(id uint) error {
-	var t model.CronTask
-	if err := c.db.First(&t, id).Error; err != nil {
-		return errs.New(errs.CodeNotFound, "error.taskNotFound", "任务不存在")
-	}
-	go c.RunTask(&t, "manual")
-	return nil
+func (c *Cron) recoverAutomationRuns(now time.Time) error {
+	return c.db.Model(&model.CronTaskLog{}).Where("task_id > 0 AND end_at IS NULL AND status IN ?", []string{TaskRunning, ""}).
+		UpdateColumns(map[string]any{
+			"status": "interrupted", "end_at": now, "success": false, "output": "面板重启，运行已中断",
+		}).Error
 }
 
 // tail 取字符串尾部（保留最新输出）。

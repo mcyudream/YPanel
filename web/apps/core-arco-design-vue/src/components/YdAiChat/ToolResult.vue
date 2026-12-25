@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { ChatSegment } from '@/api/modules/aiChat'
+import type { WorkflowInput } from '@/api/modules/workflow'
 import { useI18n } from 'vue-i18n'
 import { useTaskCenterStore } from '@/store/modules/taskCenter'
 import ToolChart from './ToolChart.vue'
 import { describeTool } from './toolDisplay'
 import { logTone, success, toolData } from './toolResults'
+import WorkflowDraft from './WorkflowDraft.vue'
 
 const props = defineProps<{ seg: ChatSegment, full?: boolean }>()
 const emit = defineEmits<{ drill: [path: string] }>()
@@ -12,6 +14,20 @@ const { locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const spec = computed(() => describeTool(props.seg, zh.value))
 const result = computed(() => toolData(props.seg, spec.value, zh.value, !!props.full))
+const workflowDraft = computed(() => {
+  if (props.seg.name !== 'draft_workflow' || !props.seg.done || !success(props.seg)) {
+    return undefined
+  }
+  try {
+    const response = (props.seg.view ?? JSON.parse(props.seg.output || '{}')) as { workflowDraft?: WorkflowInput }
+    const draft = response.workflowDraft
+    if (draft?.draftId && draft.schedule?.kind && Array.isArray(draft.steps) && draft.steps.length) {
+      return draft
+    }
+  }
+  catch {}
+  return undefined
+})
 const query = ref('')
 const lines = computed(() => {
   const all = result.value.text.split('\n')
@@ -98,6 +114,10 @@ const paths = computed(() => props.full ? result.value.plot.rows.filter(r => r.p
     </template>
     <p v-else-if="!success(seg)" class="text-destructive break-words line-clamp-3">
       {{ seg.summary || seg.output }}
+    </p>
+    <WorkflowDraft v-else-if="workflowDraft" :draft="workflowDraft" />
+    <p v-else-if="seg.name === 'draft_workflow'" class="text-muted-foreground">
+      {{ $t('automation.invalidDraft') }}
     </p>
     <template v-else>
       <div v-if="result.headline || result.badges.length || result.sampled || showCount || result.taskId" class="flex flex-wrap gap-x-3 gap-y-1 items-center">

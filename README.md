@@ -88,7 +88,7 @@ curl -fsSL https://gitlab.yudream.online/yudream/ypanel/-/raw/main/deploy/quick_
 
 交互引导中可设置端口（默认 `8880`）、初始 admin 密码（留空随机生成）、是否同时安装 Docker。
 
-安装脚本默认按 **GitLab → Gitee → GitHub** 尝试，使用第一个下载完整且通过 SHA-256 校验的发行包。各源的最新版本可能不同，可用 `--version v0.9.51` 固定版本，或加 `--source gitlab` 只用 GitLab。旧 `--source gitee` 仍可用。
+安装脚本默认按 **GitLab → Gitee → GitHub** 尝试，使用第一个下载完整且通过 SHA-256 校验的发行包。各源的最新版本可能不同，可用 `--version v0.9.52` 固定版本，或加 `--source gitlab` 只用 GitLab。旧 `--source gitee` 仍可用。
 
 安装完成后脚本会输出**访问地址**（含自动生成的**安全入口**路径）、默认账号与初始密码——不带安全入口的访问一律 404，请妥善保存完整地址。
 

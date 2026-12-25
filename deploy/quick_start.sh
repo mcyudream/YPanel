@@ -205,7 +205,7 @@ case "${SOURCE:-auto}" in
   *) err "未知安装源: $SOURCE（auto|gitlab|gitee|github）" ;;
 esac
 valid_tag() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; }
-[ -z "$VERSION" ] || valid_tag "$VERSION" || err "--version 必须是有效的发行标签（如 v0.9.51）"
+[ -z "$VERSION" ] || valid_tag "$VERSION" || err "--version 必须是有效的发行标签（如 v0.9.52）"
 
 # ---- 可选：安装 Docker（与面板「容器→一键安装」同一套源清单） ----
 install_docker() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/ypanel/shared/dto"
@@ -11,7 +12,55 @@ import (
 
 type fakeLister struct{ items []dto.ContainerItem }
 
-func (f fakeLister) List(context.Context) ([]dto.ContainerItem, error) { return f.items, nil }
+func (f fakeLister) ListCompose(context.Context, string) ([]dto.ContainerItem, error) {
+	return f.items, nil
+}
+
+func TestListManagedAndExternalComposeProjects(t *testing.T) {
+	baseDir := t.TempDir()
+	for _, name := range []string{"managed", "undeployed"} {
+		dir := filepath.Join(baseDir, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services: {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	externalDir := t.TempDir()
+	m, err := New(baseDir, fakeLister{items: []dto.ContainerItem{
+		{Name: "managed-web", Image: "web:1", State: "running", Labels: map[string]string{
+			composeProjectLabel: "managed", composeServiceLabel: "web",
+		}},
+		{Name: "managed-worker", Image: "worker:1", State: "exited", Labels: map[string]string{
+			composeProjectLabel: "managed", composeServiceLabel: "worker",
+		}},
+		{Name: "external-proxy", Image: "proxy:1", State: "exited", Labels: map[string]string{
+			composeProjectLabel: "external", composeWorkdirLabel: externalDir,
+		}},
+		{Name: "standalone", State: "running"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []dto.ComposeProject{
+		{Name: "external", Dir: externalDir, Total: 1, Services: []dto.ComposeServiceState{
+			{Name: "proxy", Image: "proxy:1", State: "exited", ContainerName: "external-proxy"},
+		}},
+		{Name: "managed", Dir: filepath.Join(baseDir, "managed"), Managed: true, Running: 1, Total: 2, Services: []dto.ComposeServiceState{
+			{Name: "web", Image: "web:1", State: "running", ContainerName: "managed-web"},
+			{Name: "worker", Image: "worker:1", State: "exited", ContainerName: "managed-worker"},
+		}},
+		{Name: "undeployed", Dir: filepath.Join(baseDir, "undeployed"), Managed: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("编排项目列表 = %+v，期望 %+v", got, want)
+	}
+}
 
 // 目录无白名单文件时，从容器 config_files label 反查真实编排文件（-f 别处/文件被挪走场景）。
 func TestResolveProjectConfigFilesLabelFallback(t *testing.T) {

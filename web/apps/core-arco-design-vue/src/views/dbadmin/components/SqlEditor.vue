@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type * as Monaco from 'monaco-editor'
-import { loadMonaco } from '@/utils/monacoLoader'
 import YdCodeEditor from '@/components/YdCodeEditor/index.vue'
 import { i18n } from '@/locales'
+import { loadMonaco } from '@/utils/monacoLoader'
 
 // SQL 编辑器：monaco sql 高亮 + 表/字段补全 + Ctrl+Enter 执行。
-// 补全提示词由外部 setHints 注入（模块级共享，provider 全局只注册一次）。
 const props = defineProps<{
   readOnly?: boolean
+  initialValue?: string
 }>()
 
 const emit = defineEmits<{
@@ -16,22 +16,29 @@ const emit = defineEmits<{
 
 const model = shallowRef<Monaco.editor.ITextModel | null>(null)
 
-// 补全提示（SqlWorkbench 更新）
 const hints = { tables: [] as string[], columns: [] as string[], views: [] as string[] }
-let providerRegistered = false
+let provider: Monaco.IDisposable | undefined
+let disposed = false
 
-async function registerProvider() {
-  if (providerRegistered) {
+async function init() {
+  const m = await loadMonaco()
+  if (disposed) {
     return
   }
-  providerRegistered = true
-  const m = await loadMonaco()
-  m.languages.registerCompletionItemProvider('sql', {
-    provideCompletionItems(model, position) {
-      const word = model.getWordUntilPosition(position)
+  model.value = m.editor.createModel(props.initialValue ?? '', 'sql')
+  provider = m.languages.registerCompletionItemProvider('sql', {
+    provideCompletionItems(editorModel, position) {
+      if (editorModel !== model.value) {
+        return
+      }
+      const word = editorModel.getWordUntilPosition(position)
       const range = new m.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn)
       const mk = (label: string, kind: Monaco.languages.CompletionItemKind, detail: string): Monaco.languages.CompletionItem => ({
-        label, kind, detail, insertText: label, range,
+        label,
+        kind,
+        detail,
+        insertText: label,
+        range,
       })
       const items: Monaco.languages.CompletionItem[] = []
       for (const t of hints.tables) {
@@ -52,12 +59,6 @@ function setHints(tables: string[], views: string[], columns: string[]) {
   hints.tables = tables
   hints.views = views
   hints.columns = columns
-}
-
-async function init() {
-  await registerProvider()
-  const m = await loadMonaco()
-  model.value = m.editor.createModel('', 'sql')
 }
 
 function onReady(ed: Monaco.editor.IStandaloneCodeEditor) {
@@ -81,6 +82,8 @@ function setValue(text: string) {
 }
 
 onBeforeUnmount(() => {
+  disposed = true
+  provider?.dispose()
   model.value?.dispose()
   model.value = null
 })
@@ -89,7 +92,7 @@ defineExpose({ getValue, setValue, setHints })
 </script>
 
 <template>
-  <div class="relative size-full min-h-0">
+  <div class="size-full min-h-0 relative">
     <YdCodeEditor
       v-if="model"
       :model="model"
@@ -100,7 +103,7 @@ defineExpose({ getValue, setValue, setHints })
     />
     <div
       v-else
-      class="flex size-full items-center justify-center text-sm text-muted-foreground"
+      class="text-sm text-muted-foreground flex size-full items-center justify-center"
     >
       {{ $t('dbadmin.editor.loading') }}
     </div>

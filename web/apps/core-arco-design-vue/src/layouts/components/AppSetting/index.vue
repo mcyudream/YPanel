@@ -148,12 +148,6 @@ function handleCopy() {
       <FaPageMain :title="$t('components.appSetting.topbar')" class="m-0 mb-4 break-inside-avoid light:border-none" title-class="font-bold" main-class="space-y-4">
         <div class="setting-item">
           <div class="label">
-            {{ $t('components.appSetting.tabbar') }}
-          </div>
-          <FaSwitch v-model="appSettingsStore.settings.topbar.tabbar" />
-        </div>
-        <div class="setting-item">
-          <div class="label">
             {{ $t('components.appSetting.toolbar') }}
           </div>
           <FaSwitch v-model="appSettingsStore.settings.topbar.toolbar" />
@@ -168,35 +162,14 @@ function handleCopy() {
                 { label: $t('components.appSetting.modeStatic'), value: 'static' },
                 { label: $t('components.appSetting.modeFixed'), value: 'fixed' },
                 { label: $t('components.appSetting.modeSticky'), value: 'sticky' },
-              ]" :key="index" :variant="appSettingsStore.settings.topbar.mode === item.value ? 'default' : 'outline'" size="sm" :class="{ 'z-1': appSettingsStore.settings.topbar.mode === item.value }" :disabled="!appSettingsStore.settings.topbar.tabbar && !appSettingsStore.settings.topbar.toolbar" @click="appSettingsStore.settings.topbar.mode = (item.value as any)"
+              ]" :key="index" :variant="appSettingsStore.settings.topbar.mode === item.value ? 'default' : 'outline'" size="sm" :class="{ 'z-1': appSettingsStore.settings.topbar.mode === item.value }" :disabled="!appSettingsStore.settings.topbar.toolbar" @click="appSettingsStore.settings.topbar.mode = (item.value as any)"
             >
               {{ item.label }}
             </FaButton>
           </FaButtonGroup>
         </div>
       </FaPageMain>
-      <FaPageMain :title="$t('components.appSetting.tabbar')" class="m-0 mb-4 break-inside-avoid light:border-none" title-class="font-bold" main-class="space-y-4">
-        <div class="setting-item">
-          <div class="label">
-            {{ $t('components.appSetting.showIcon') }}
-          </div>
-          <FaSwitch v-model="appSettingsStore.settings.tabbar.icon" />
-        </div>
-        <div class="setting-item">
-          <div class="label">
-            {{ $t('components.appSetting.hotkeys') }}
-          </div>
-          <FaSwitch v-model="appSettingsStore.settings.tabbar.hotkeys" />
-        </div>
-      </FaPageMain>
       <FaPageMain :title="$t('components.appSetting.toolbar')" class="m-0 mb-4 break-inside-avoid light:border-none" title-class="font-bold" main-class="space-y-4">
-        <div v-if="appSettingsStore.mode === 'pc'" class="setting-item">
-          <div class="label">
-            <FaIcon name="i-ic:twotone-double-arrow" />
-            {{ $t('components.appSetting.breadcrumb') }}
-          </div>
-          <FaSwitch v-model="appSettingsStore.settings.toolbar.breadcrumb" />
-        </div>
         <div class="setting-item">
           <div class="label">
             <FaIcon name="i-ri:search-line" />

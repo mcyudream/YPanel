@@ -2,8 +2,18 @@
 export default {
   // 标题与空态
   title: '数据库',
-  description: 'MySQL / PostgreSQL / Redis / MongoDB 实例：容器化安装、库/用户管理、备份恢复',
-  empty: '暂无数据库实例，点击右上角"创建实例"',
+  description: '查看数据库实例、管理连接和备份，或打开数据库工作台浏览数据。',
+  empty: '暂无数据库实例',
+  filteredEmpty: '没有符合条件的实例',
+  filterPlaceholder: '搜索实例名称、类型或地址',
+  filterAllTypes: '全部类型',
+  filterAllStatus: '全部状态',
+  stats: {
+    total: '全部实例',
+    running: '本地运行中',
+    managed: '已纳管容器',
+    external: '外部实例',
+  },
   panelTitle: '{name} 管理',
   adoptHint: '从应用参数自动解析凭据与端口，直连验证后纳管',
 
@@ -42,7 +52,8 @@ export default {
     external: '接入外部实例',
     create: '创建实例',
     adopt: '一键接管',
-    manage: '管理',
+    manage: '实例管理',
+    openWorkbench: '打开工作台',
     release: '解除',
     query: '查询',
     changePwd: '改密',

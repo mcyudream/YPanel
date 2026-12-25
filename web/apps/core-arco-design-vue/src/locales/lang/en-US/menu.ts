@@ -13,6 +13,7 @@ export default {
   // AI
   ai: 'AI',
   aiChat: 'Chat',
+  aiWorkflows: 'Workflows',
   aiProviders: 'Providers',
   aiKnowledge: 'Knowledge',
   aiWorkspace: 'Workspace',

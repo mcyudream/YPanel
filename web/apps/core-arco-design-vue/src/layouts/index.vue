@@ -81,24 +81,13 @@ const isTopbarEnable = computed(() => true)
 
 // 标签栏是否显示
 const isTabbarEnable = computed(() => {
-  return appSettingsStore.settings.topbar.tabbar
+  return false
 })
 
 // 工具栏是否显示
 const isToolbarEnable = computed(() => {
-  const { toolbar } = appSettingsStore.settings
-  return appSettingsStore.settings.topbar.toolbar && [
-    toolbar.breadcrumb,
-    toolbar.menuSearch,
-    toolbar.fullscreen,
-    toolbar.pageReload,
-    toolbar.colorScheme,
-  ].some((item) => {
-    if (typeof item === 'boolean') {
-      return item
-    }
-    return item?.enable ?? false
-  })
+  // 任务中心是面板级入口，即使其它工具关闭也要保留顶栏承载它。
+  return appSettingsStore.settings.topbar.toolbar
 })
 
 const isLink = computed(() => !!routeInfo.meta.link)
@@ -172,14 +161,16 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
           <div id="fixed-content-before-area" ref="fixedContentBeforeAreaRef" class="shadow-[0_1px_0_0_oklch(var(--border)),0_-1px_0_0_oklch(var(--border))] relative z-1 empty:hidden" />
         </div>
         <div id="app-content" class="main">
-          <RouterView v-slot="{ Component, route }">
-            <Transition :name="!appSettingsStore.isReloading ? 'fade' : ''" mode="out-in">
-              <KeepAlive :include="appKeepAliveStore.list">
-                <Component :is="Component" v-show="!isLink" :key="route.fullPath" />
-              </KeepAlive>
-            </Transition>
-          </RouterView>
-          <LinkView v-if="isLink" />
+          <div class="route-view-shell">
+            <RouterView v-slot="{ Component, route }">
+              <Transition :name="!appSettingsStore.isReloading ? 'fade' : ''" mode="out-in">
+                <KeepAlive :include="appKeepAliveStore.list">
+                  <Component :is="Component" v-show="!isLink" :key="route.fullPath" />
+                </KeepAlive>
+              </Transition>
+            </RouterView>
+            <LinkView v-if="isLink" />
+          </div>
         </div>
         <div class="copyright">
           <AppCopyright />
@@ -287,15 +278,95 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
 
     .main {
       position: relative;
+      display: flex;
       flex: auto;
+      flex-direction: column;
       width: 100%;
+      min-width: 0;
       height: 100%;
+      min-height: 0;
       padding-top: var(--g-main-container-padding-top, 0);
       margin: 0 auto;
       overflow: hidden;
       background-color: var(--g-main-area-bg);
       box-shadow: -1px 0 0 0 oklch(var(--border)), 1px 0 0 0 oklch(var(--border));
       transition: padding-top 0.3s, width 0.3s, background-color 0.15s, box-shadow 0.15s;
+
+      .route-view-shell {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+
+        > :deep(*) {
+          display: flex;
+          flex: 1;
+          flex-direction: column;
+          min-width: 0;
+          min-height: 0;
+          overflow: auto;
+        }
+
+        :deep(.yp-page-header) {
+          flex-shrink: 0;
+          padding: 0.75rem 1rem;
+          margin: 0 1rem 0.75rem;
+          background-color: transparent;
+          border-bottom: 1px solid oklch(var(--border));
+          border-radius: 0;
+        }
+
+        :deep(.yp-page-header-main) {
+          display: none;
+        }
+
+        :deep(.yp-page-header:not(:has(.yp-page-header-actions))) {
+          display: none;
+        }
+
+        :deep(.yp-page-header-actions) {
+          display: flex;
+          justify-content: flex-end;
+          width: 100%;
+          min-width: 0;
+        }
+
+        :deep(.yp-page-main) {
+          flex: 1;
+          min-width: 0;
+          min-height: 0;
+        }
+
+        :deep(.yp-page-main-content > :has(.yd-data-table)) {
+          display: flex;
+          flex: 1;
+          flex-direction: column;
+          min-width: 0;
+          min-height: 0;
+        }
+
+        :deep(.yp-page-main-content > .yd-data-table) {
+          flex: 1;
+          min-width: 0;
+          min-height: 0;
+        }
+
+        :deep(.yd-data-table thead th) {
+          font-weight: 600;
+          color: oklch(var(--muted-foreground));
+          background-color: color-mix(in oklab, oklch(var(--muted)) 60%, var(--g-main-area-bg));
+        }
+
+        :deep(.yd-data-table tbody tr) {
+          transition: background-color 0.15s ease;
+        }
+
+        :deep(.yd-data-table tbody tr:hover) {
+          background-color: color-mix(in oklab, oklch(var(--muted)) 45%, transparent);
+        }
+      }
     }
 
     .copyright {
@@ -304,6 +375,20 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
       margin-inline: auto;
       background-color: oklch(var(--background));
       box-shadow: -1px 0 0 0 oklch(var(--border)), 1px 0 0 0 oklch(var(--border)), 0 -1px 0 0 oklch(var(--border));
+    }
+  }
+}
+
+@media (width <= 768px) {
+  .main .route-view-shell {
+    :deep(.yp-page-header) {
+      padding: 0.5rem 0;
+      margin-inline: 0.75rem;
+    }
+
+    :deep(.yp-page-header-actions) {
+      flex-wrap: wrap;
+      justify-content: flex-start;
     }
   }
 }

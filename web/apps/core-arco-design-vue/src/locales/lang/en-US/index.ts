@@ -1,6 +1,7 @@
 import ai from './ai'
 import aiAssistant from './aiAssistant'
 import alert from './alert'
+import automation from './automation'
 import certs from './certs'
 // en-US language pack aggregation: split by domain; check common before creating new keys
 import common from './common'
@@ -47,6 +48,7 @@ export default {
   system,
   env,
   cron,
+  automation,
   alert,
   files,
   nodes,

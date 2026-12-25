@@ -19,7 +19,7 @@ const (
 // 与节点无关，任何角色可访问（仍受权限点约束）。
 var localImplicitPrefixes = []string{
 	"/sites", "/certs", "/nginx", "/database", "/docker", "/compose", "/runtimes",
-	"/store/install", "/store/installed", "/scripts", "/cron",
+	"/store/install", "/store/installed", "/scripts",
 	"/system/manage", "/system/swap", "/system/bbr", "/system/clean", "/system/snapshots",
 	"/snapshots", "/panel/backups", "/storage-accounts", "/backups",
 	"/vpn", "/firewall", "/fail2ban", "/nat", "/dns", "/hosts", "/ftp", "/ssh",

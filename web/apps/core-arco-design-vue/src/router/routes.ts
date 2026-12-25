@@ -9,6 +9,7 @@ import {
   AiRoot,
   AiSkills,
   AiTools,
+  AiWorkflows,
   AiWorkspace,
 } from './modules/ai'
 import AlertRoutes from './modules/alert'
@@ -139,6 +140,7 @@ const asyncRoutes: RouteRecordMainRaw[] = [
     },
     children: [
       AiChat,
+      AiWorkflows,
       AiProviders,
       AiKnowledge,
       AiWorkspace,
@@ -159,8 +161,7 @@ const asyncRoutes: RouteRecordMainRaw[] = [
       DbAdminRoutes,
     ],
   },
-  // 容器域：次侧栏平铺叶子项（应用/镜像/网络/卷/配置，无父标题行）；
-  // 容器列表路由保留（分组头直达）；分组内收纳详情页模块与旧路由重定向（均 menu:false）。
+  // 容器管理与应用商店共用一级分组，功能入口平铺在次侧栏。
   {
     meta: {
       title: 'menu.container',
@@ -168,6 +169,7 @@ const asyncRoutes: RouteRecordMainRaw[] = [
     },
     children: [
       ContainerApps,
+      StoreRoutes,
       ContainerList,
       ContainerImages,
       ContainerNetworks,
@@ -180,15 +182,6 @@ const asyncRoutes: RouteRecordMainRaw[] = [
       ContainerAppRoutes,
       ComposeRoutes,
       DockerRoutes,
-    ],
-  },
-  {
-    meta: {
-      title: 'menu.app',
-      icon: 'yd:package',
-    },
-    children: [
-      StoreRoutes,
     ],
   },
   {

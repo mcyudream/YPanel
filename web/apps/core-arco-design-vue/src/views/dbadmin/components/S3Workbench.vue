@@ -1,265 +1,287 @@
 <script setup lang="ts">
-// M68 S3 对象工作台：桶切换 + 前缀目录浏览 + 上传/下载/删除 + 建桶/删桶。
-import { ref, watch, onMounted, computed } from 'vue'
-const toast = useFaToast()
-import apiDBA from '@/api/modules/dbadmin'
 import dbApi from '@/api/modules/database'
-import YdSelect from '@/components/YdSelect/index.vue'
+import apiDBA from '@/api/modules/dbadmin'
+import { i18n } from '@/locales'
 
 const props = defineProps<{ instanceId: number, db: string }>()
-
-const buckets = ref<string[]>([])
-const bucket = ref(props.db || '')
+const emit = defineEmits<{ bucketChange: [name: string] }>()
+const { auth } = useAppAuth()
+const toast = useFaToast()
+const modal = useFaModal()
 const prefix = ref('')
 const objects = ref<{ key: string, size: number, lastModified?: string, isDir: boolean }[]>([])
 const loading = ref(false)
+const loadFailed = ref(false)
+const hasMore = ref(false)
 const uploading = ref(false)
-const fileInput = ref<HTMLInputElement | null>(null)
+const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
+let objectRequest = 0
 
 const crumbs = computed(() => {
-  const parts = prefix.value.split('/').filter(Boolean)
-  const list: { name: string, prefix: string }[] = [{ name: bucket.value || '/', prefix: '' }]
-  let acc = ''
-  for (const p of parts) {
-    acc += `${p}/`
-    list.push({ name: p, prefix: acc })
+  const list = [{ name: props.db, prefix: '' }]
+  let path = ''
+  for (const name of prefix.value.split('/').slice(0, -1)) {
+    path += `${name}/`
+    list.push({ name: name || '/', prefix: path })
   }
   return list
 })
 
-async function loadBuckets() {
-  try {
-    const dbs = await apiDBA.databases(props.instanceId)
-    buckets.value = dbs.map(d => d.name)
-    if (!bucket.value || !buckets.value.includes(bucket.value))
-      bucket.value = buckets.value[0] || ''
-  }
-  catch (e: any) {
-    toast.error(e?.message || '加载桶清单失败')
-  }
-}
-
-async function loadObjects() {
-  if (!bucket.value)
+async function loadObjects(append = false) {
+  const request = ++objectRequest
+  const bucket = props.db
+  const path = prefix.value
+  const startAfter = append ? objects.value.at(-1)?.key : undefined
+  loading.value = !!bucket
+  loadFailed.value = false
+  if (!bucket) {
     return
-  loading.value = true
-  try {
-    const r = await apiDBA.s3Objects(props.instanceId, bucket.value, prefix.value)
-    objects.value = r.objects || []
   }
-  catch (e: any) {
-    toast.error(e?.message || '加载对象失败')
+  try {
+    const result = await apiDBA.s3Objects(props.instanceId, bucket, path, startAfter)
+    if (request === objectRequest && props.db === bucket && prefix.value === path) {
+      const previous = append ? objects.value : []
+      const known = new Set(previous.map(item => item.key))
+      const next = (result.objects ?? []).filter(item => !known.has(item.key))
+      objects.value = [...previous, ...next]
+      hasMore.value = result.truncated && next.length > 0
+    }
+  }
+  catch {
+    if (request === objectRequest) {
+      loadFailed.value = true
+    }
   }
   finally {
-    loading.value = false
+    if (request === objectRequest) {
+      loading.value = false
+    }
   }
 }
 
-onMounted(loadBuckets)
-watch(bucket, () => {
+watch(() => props.db, () => {
   prefix.value = ''
+}, { flush: 'sync' })
+watch([() => props.db, prefix], () => {
+  objects.value = []
+  hasMore.value = false
   loadObjects()
-})
-watch(() => [props.instanceId, props.db], () => {
-  bucket.value = props.db || ''
-  loadBuckets()
+}, { immediate: true })
+onBeforeUnmount(() => {
+  objectRequest++
 })
 
-function enterDir(obj: { key: string }) {
-  prefix.value = obj.key
+function fmtSize(bytes: number) {
+  if (bytes < 1024) {
+    return `${bytes} B`
+  }
+  if (bytes < 1024 ** 2) {
+    return `${(bytes / 1024).toFixed(1)} KB`
+  }
+  if (bytes < 1024 ** 3) {
+    return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  }
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`
 }
 
-function fmtSize(n: number) {
-  if (n < 1024)
-    return `${n} B`
-  if (n < 1024 * 1024)
-    return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024)
-    return `${(n / 1024 / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
-}
-
-async function doDownload(obj: { key: string }) {
+async function downloadObject(key: string) {
   try {
-    await apiDBA.s3ObjectDownload(props.instanceId, bucket.value, obj.key)
+    await apiDBA.s3ObjectDownload(props.instanceId, props.db, key)
   }
   catch (e: any) {
-    toast.error(e?.message || '下载失败')
+    toast.error(i18n.global.t('dbadmin.s3.downloadFailed'), { description: e?.message })
   }
 }
 
-async function doDelete(obj: { key: string }) {
-  try {
-    await apiDBA.s3ObjectDelete(props.instanceId, bucket.value, obj.key)
-    toast.success('已删除')
-    await loadObjects()
-  }
-  catch (e: any) {
-    toast.error(e?.message || '删除失败')
-  }
-}
-
-function pickUpload() {
-  fileInput.value?.click()
-}
-
-async function onFileChosen(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file)
+async function deleteObject(key: string) {
+  const bucket = props.db
+  const ok = await modal.confirm({
+    title: i18n.global.t('dbadmin.s3.deleteObject'),
+    content: i18n.global.t('dbadmin.s3.deleteObjectConfirm', { bucket, key }),
+  })
+  if (!ok) {
     return
+  }
+  try {
+    await apiDBA.s3ObjectDelete(props.instanceId, bucket, key)
+    toast.success(i18n.global.t('dbadmin.common.deleted'))
+    if (bucket === props.db) {
+      await loadObjects()
+    }
+  }
+  catch (e: any) {
+    toast.error(i18n.global.t('dbadmin.common.deleteFailed'), { description: e?.message })
+  }
+}
+
+async function onFileChosen(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const bucket = props.db
+  input.value = ''
+  if (!file || !bucket || uploading.value) {
+    return
+  }
   uploading.value = true
   try {
-    await apiDBA.s3ObjectUpload(props.instanceId, bucket.value, prefix.value + file.name, file)
-    toast.success(`已上传 ${file.name}`)
-    await loadObjects()
+    await apiDBA.s3ObjectUpload(props.instanceId, bucket, prefix.value + file.name, file)
+    toast.success(i18n.global.t('dbadmin.s3.uploaded', { name: file.name }))
+    if (bucket === props.db) {
+      await loadObjects()
+    }
   }
   catch (e: any) {
-    toast.error(e?.message || '上传失败')
+    toast.error(i18n.global.t('dbadmin.s3.uploadFailed'), { description: e?.message })
   }
   finally {
     uploading.value = false
   }
 }
 
-// 建桶
 const createBucketOpen = ref(false)
 const newBucket = ref('')
+const creatingBucket = ref(false)
 
-async function doCreateBucket() {
-  if (!newBucket.value.trim())
+async function createBucket() {
+  const name = newBucket.value.trim()
+  if (!name || creatingBucket.value) {
     return
+  }
+  creatingBucket.value = true
   try {
-    await dbApi.createDatabase(props.instanceId, newBucket.value.trim())
-    toast.success('桶已创建')
+    await dbApi.createDatabase(props.instanceId, name)
+    toast.success(i18n.global.t('dbadmin.s3.bucketCreated'))
     createBucketOpen.value = false
-    newBucket.value = ''
-    await loadBuckets()
+    emit('bucketChange', name)
   }
   catch (e: any) {
-    toast.error(e?.message || '创建失败')
+    toast.error(i18n.global.t('dbadmin.common.createFailed'), { description: e?.message })
+  }
+  finally {
+    creatingBucket.value = false
   }
 }
 
-async function doDropBucket() {
+async function deleteBucket() {
+  const name = props.db
+  const ok = await modal.confirm({
+    title: i18n.global.t('dbadmin.s3.deleteBucket'),
+    content: i18n.global.t('dbadmin.s3.deleteBucketConfirm', { name }),
+  })
+  if (!ok) {
+    return
+  }
   try {
-    await dbApi.dropDatabase(props.instanceId, bucket.value)
-    toast.success('桶已删除')
-    bucket.value = ''
-    await loadBuckets()
+    await dbApi.dropDatabase(props.instanceId, name)
+    toast.success(i18n.global.t('dbadmin.common.deleted'))
+    emit('bucketChange', '')
   }
   catch (e: any) {
-    toast.error(e?.message || '删除失败（桶需为空）')
+    toast.error(i18n.global.t('dbadmin.common.deleteFailed'), { description: e?.message })
   }
 }
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col gap-3">
-    <div class="flex flex-wrap items-center gap-2">
-      <YdSelect
-        v-model="bucket"
-        class="w-56"
-        :options="buckets.map(b => ({ label: b, value: b }))"
-        placeholder="选择桶"
-      />
-      <FaButton variant="outline" size="sm" @click="createBucketOpen = true">
-        新建桶
+  <div class="flex flex-col gap-3 size-full min-h-0 min-w-0">
+    <div class="flex flex-wrap gap-2 items-center">
+      <FaButton v-if="auth('db:write')" variant="outline" size="sm" @click="newBucket = ''; createBucketOpen = true">
+        <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.s3.createBucket') }}
       </FaButton>
-      <FaButton v-if="bucket" variant="ghost" size="sm" class="text-destructive!" @click="doDropBucket">
-        删除空桶
+      <FaButton v-if="db && auth('db:write')" variant="ghost" size="sm" class="text-destructive!" @click="deleteBucket">
+        {{ $t('dbadmin.s3.deleteBucket') }}
       </FaButton>
-      <span class="flex-1" />
-      <input ref="fileInput" type="file" class="hidden" @change="onFileChosen">
-      <FaButton size="sm" :loading="uploading" :disabled="!bucket" @click="pickUpload">
-        上传对象
-      </FaButton>
-    </div>
-
-    <!-- 面包屑 -->
-    <div class="flex items-center gap-1 text-xs text-muted-foreground">
-      <template v-for="(c, i) in crumbs" :key="c.prefix">
-        <span v-if="i" class="opacity-50">/</span>
-        <button
-          type="button"
-          class="rounded px-1 py-0.5 hover:bg-accent/50 hover:text-foreground"
-          :class="{ 'font-medium text-foreground': i === crumbs.length - 1 }"
-          @click="prefix = c.prefix; loadObjects()"
-        >
-          {{ c.name }}
-        </button>
-      </template>
-    </div>
-
-    <FaCard :padding="false" class="min-h-0 flex-1 overflow-hidden">
-      <div class="max-h-full overflow-auto">
-        <table class="w-full text-sm">
-          <thead class="sticky top-0 bg-muted/60 text-left text-xs text-muted-foreground">
-            <tr>
-              <th class="px-3 py-2 font-medium">
-                名称
-              </th>
-              <th class="px-3 py-2 font-medium">
-                大小
-              </th>
-              <th class="hidden px-3 py-2 font-medium md:table-cell">
-                修改时间
-              </th>
-              <th class="px-3 py-2 text-right font-medium">
-                操作
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="loading">
-              <td colspan="4" class="px-3 py-10 text-center text-muted-foreground">
-                加载中…
-              </td>
-            </tr>
-            <tr v-else-if="!objects.length">
-              <td colspan="4" class="px-3 py-10 text-center text-muted-foreground">
-                {{ bucket ? '目录为空' : '选择或新建桶开始浏览' }}
-              </td>
-            </tr>
-            <tr v-for="obj in objects" v-else :key="obj.key" class="border-t border-border/60 hover:bg-muted/30">
-              <td class="px-3 py-2">
-                <button
-                  v-if="obj.isDir" type="button"
-                  class="font-mono text-xs text-primary hover:underline"
-                  @click="enterDir(obj)"
-                >
-                  {{ obj.key.slice(prefix.length) }}
-                </button>
-                <span v-else class="font-mono text-xs">{{ obj.key.slice(prefix.length) }}</span>
-              </td>
-              <td class="px-3 py-2 text-xs text-muted-foreground">
-                {{ obj.isDir ? '—' : fmtSize(obj.size) }}
-              </td>
-              <td class="hidden px-3 py-2 text-xs text-muted-foreground md:table-cell">
-                {{ obj.lastModified ? new Date(obj.lastModified).toLocaleString() : '' }}
-              </td>
-              <td class="px-3 py-2 text-right">
-                <div v-if="!obj.isDir" class="inline-flex gap-1">
-                  <FaButton variant="ghost" size="sm" @click="doDownload(obj)">
-                    下载
-                  </FaButton>
-                  <FaButton variant="ghost" size="sm" class="text-destructive!" @click="doDelete(obj)">
-                    删除
-                  </FaButton>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-if="db" class="ml-auto flex flex-wrap gap-2 items-center">
+        <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" :aria-label="$t('common.refresh')" :loading="loading" @click="loadObjects()">
+          <FaIcon v-if="!loading" name="i-lucide:refresh-cw" />
+        </FaButton>
+        <input ref="fileInput" type="file" class="hidden" @change="onFileChosen">
+        <FaButton size="sm" :loading="uploading" @click="fileInput?.click()">
+          <FaIcon name="i-lucide:upload" /> {{ $t('dbadmin.s3.uploadObject') }}
+        </FaButton>
       </div>
-    </FaCard>
+    </div>
 
-    <FaModal v-model:open="createBucketOpen" title="新建桶" @ok="doCreateBucket" @cancel="createBucketOpen = false">
-      <label class="flex flex-col gap-1 text-sm">
-        <span>桶名（3-63 位小写字母/数字/中划线/点）<span class="text-destructive">*</span></span>
-        <FaInput v-model="newBucket" placeholder="如 my-app-bucket" />
+    <nav v-if="db" class="text-xs text-muted-foreground flex flex-wrap gap-1 min-w-0 items-center" :aria-label="$t('dbadmin.s3.objectPath')">
+      <template v-for="(crumb, i) in crumbs" :key="crumb.prefix">
+        <FaIcon v-if="i" name="i-lucide:chevron-right" class="shrink-0 size-3" />
+        <FaButton variant="ghost" size="sm" class="text-xs px-2 max-w-full" :aria-current="i === crumbs.length - 1 ? 'location' : undefined" :title="crumb.name" @click="prefix = crumb.prefix">
+          <span class="min-w-0 truncate">{{ crumb.name }}</span>
+        </FaButton>
+      </template>
+    </nav>
+
+    <div class="border rounded-lg flex-1 min-h-0 overflow-auto" :aria-busy="loading">
+      <p v-if="!objects.length" class="text-sm text-muted-foreground p-6 text-center" role="status">
+        {{ $t(!db ? 'dbadmin.s3.selectBucket' : loading ? 'common.loading' : loadFailed ? 'dbadmin.s3.loadFailed' : 'dbadmin.s3.empty') }}
+      </p>
+      <table v-else class="text-sm w-full">
+        <thead class="text-xs text-muted-foreground text-left bg-muted top-0 sticky">
+          <tr>
+            <th class="px-3 py-2">
+              {{ $t('common.name') }}
+            </th>
+            <th class="px-3 py-2">
+              {{ $t('common.size') }}
+            </th>
+            <th class="px-3 py-2 hidden md:table-cell">
+              {{ $t('common.time') }}
+            </th>
+            <th class="px-3 py-2 text-right">
+              {{ $t('common.operation') }}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="obj in objects" :key="obj.key" class="border-t hover:bg-accent/30">
+            <td class="px-3 py-2">
+              <FaButton v-if="obj.isDir" variant="link" size="sm" class="px-0 text-left h-auto max-w-full" @click="prefix = obj.key">
+                <FaIcon name="i-lucide:folder" /> <span class="text-xs font-mono whitespace-normal break-all">{{ obj.key.slice(prefix.length) }}</span>
+              </FaButton>
+              <span v-else class="text-xs font-mono break-all">{{ obj.key.slice(prefix.length) }}</span>
+            </td>
+            <td class="text-xs text-muted-foreground px-3 py-2 whitespace-nowrap">
+              {{ obj.isDir ? '—' : fmtSize(obj.size) }}
+            </td>
+            <td class="text-xs text-muted-foreground px-3 py-2 hidden whitespace-nowrap md:table-cell">
+              {{ obj.lastModified ? new Date(obj.lastModified).toLocaleString() : '—' }}
+            </td>
+            <td class="px-2 py-2 text-right">
+              <div v-if="!obj.isDir" class="inline-flex gap-1">
+                <FaButton variant="ghost" size="icon-sm" :title="$t('common.download')" :aria-label="$t('common.download')" @click="downloadObject(obj.key)">
+                  <FaIcon name="i-lucide:download" />
+                </FaButton>
+                <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :title="$t('common.delete')" :aria-label="$t('common.delete')" @click="deleteObject(obj.key)">
+                  <FaIcon name="i-lucide:trash-2" />
+                </FaButton>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div v-if="objects.length && (hasMore || loadFailed)" class="flex flex-wrap gap-2 items-center justify-between">
+      <p v-if="loadFailed" class="text-xs text-destructive" role="alert">
+        {{ $t('dbadmin.s3.loadFailed') }}
+      </p>
+      <FaButton v-if="hasMore" class="ml-auto" size="sm" variant="outline" :loading="loading" @click="loadObjects(true)">
+        {{ $t('dbadmin.s3.loadMore') }}
+      </FaButton>
+    </div>
+
+    <FaModal v-model="createBucketOpen" :title="$t('dbadmin.s3.createBucket')" class="max-w-lg!">
+      <label class="text-sm flex flex-col gap-2">
+        <span>{{ $t('dbadmin.s3.bucketName') }}</span>
+        <FaInput v-model="newBucket" class="w-full" placeholder="my-app-bucket" @keyup.enter="createBucket" />
       </label>
+      <template #footer>
+        <FaButton variant="outline" @click="createBucketOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :disabled="!newBucket.trim()" :loading="creatingBucket" @click="createBucket">
+          {{ $t('common.create') }}
+        </FaButton>
+      </template>
     </FaModal>
   </div>
 </template>

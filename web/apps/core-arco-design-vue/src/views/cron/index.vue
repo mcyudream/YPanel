@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import type { CronTask, CronTaskLog } from '@/api/modules/cron'
-import api from '@/api'
+import type { CronTask, CronTaskLog, ScriptItem } from '@/api/modules/cron'
+import type { NodeItem } from '@/api/modules/node'
 import type { StorageAccount } from '@/api/modules/storage'
-import type { ScriptItem } from '@/api/modules/cron'
+import type { ScheduleSpec } from '@/api/modules/workflow'
+import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
+import { useIntervalFn } from '@vueuse/core'
+import api from '@/api'
 import apiCron, { scriptApi, scriptRunApi } from '@/api/modules/cron'
+import { nodeDisplayName } from '@/api/modules/node'
 import { storageApi } from '@/api/modules/storage'
 import YdDataTable from '@/components/YdDataTable/index.vue'
-import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
-import { i18n } from '@/locales'
 import YdNodeSelect from '@/components/YdNodeSelect/index.vue'
+import YdScheduleFields from '@/components/YdScheduleFields/index.vue'
+import YdTableToolbar from '@/components/YdTableToolbar/index.vue'
+import { i18n } from '@/locales'
+import { formatScheduleDate, newSchedule, scheduleDescription, scheduleStatus } from '@/utils/schedule'
 
 defineOptions({
   name: 'CronIndex',
@@ -19,7 +25,7 @@ const tasks = ref<CronTask[]>([])
 // ---- 列定义（M67 YdDataTable）：任务名左固定，操作右固定，中间列可拖拽换序 ----
 const taskColumns: YdDataTableColumn[] = [
   { key: 'name', label: i18n.global.t('cron.task'), width: 220, fixed: 'left' },
-  { key: 'cron', label: 'cron', width: 140 },
+  { key: 'cron', label: i18n.global.t('automation.trigger'), width: 225 },
   { key: 'command', label: i18n.global.t('cron.command'), hidden: 'lg' },
   { key: 'status', label: i18n.global.t('common.status'), width: 150 },
   { key: 'lastRun', label: i18n.global.t('cron.lastRun'), hidden: 'xl' },
@@ -27,30 +33,33 @@ const taskColumns: YdDataTableColumn[] = [
 ]
 const loading = ref(false)
 
-async function load() {
+async function load(quiet = false) {
+  if (loading.value) {
+    return
+  }
   loading.value = true
   try {
     const res = await apiCron.list(1, 100)
     tasks.value = res.items
+  }
+  catch (e) {
+    if (!quiet) {
+      useFaToast().error(i18n.global.t('cron.opFailed'), { description: e instanceof Error ? e.message : undefined })
+    }
   }
   finally {
     loading.value = false
   }
 }
 
-// M55 目标节点（shell/script 类）
-onMounted(() => {
-  api.get('api/v1/nodes', { silent: true }).then((r) => {
-    cronNodes.value = (r.data as any[]).filter((x: any) => x.id === 'local' || x.online).map((x: any) => ({ id: x.id, name: x.name, hostname: x.hostname }))
-  }).catch(() => {})
-})
-
 // ---- 创建/编辑 ----
 const editorVisible = ref(false)
 const isCreate = ref(false)
 const editorId = ref<number>(0)
-const form = ref({ name: '', cron: '*/5 * * * *', command: '', timeoutSecs: 300, type: 'shell', payload: '', nodeId: '' })
-const cronNodes = ref<{ id: string, name: string, hostname?: string }[]>([])
+const form = ref({ name: '', command: '', timeoutSecs: 300, type: 'shell', payload: '', nodeId: 'local' })
+const schedule = ref<ScheduleSpec>(newSchedule('cron'))
+const cronNodes = ref<Pick<NodeItem, 'id' | 'name' | 'hostname'>[]>([])
+const scriptId = ref<number>()
 const saving = ref(false)
 // M34：备份类任务的结构化参数（含远程上传选项）
 const backupFields = ref({ dbId: '', siteName: '', srcDir: '', name: '', project: '', storageAccountId: 0, keep: 0 })
@@ -77,7 +86,11 @@ function resetBackupFields() {
 function openCreate() {
   isCreate.value = true
   editorId.value = 0
-  form.value = { name: '', cron: '*/5 * * * *', command: '', timeoutSecs: 300, type: 'shell', payload: '', nodeId: '' }
+  form.value = { name: '', command: '', timeoutSecs: 300, type: 'shell', payload: '', nodeId: 'local' }
+  schedule.value = newSchedule('cron')
+  curlUrls.value = ''
+  certId.value = ''
+  scriptId.value = undefined
   resetBackupFields()
   editorVisible.value = true
 }
@@ -85,7 +98,12 @@ function openCreate() {
 function openEdit(t: CronTask) {
   isCreate.value = false
   editorId.value = t.id
-  form.value = { name: t.name, cron: t.cron, command: t.command, timeoutSecs: t.timeoutSecs, type: t.type || 'shell', payload: t.payload || '', nodeId: t.nodeId || '' }
+  form.value = { name: t.name, command: t.command, timeoutSecs: t.timeoutSecs, type: t.type || 'shell', payload: t.payload || '', nodeId: t.nodeId || 'local' }
+  schedule.value = t.schedule ? { ...t.schedule } : { kind: 'cron', cron: t.cron }
+  const payload = readPayload(form.value.payload)
+  curlUrls.value = Array.isArray(payload.urls) ? payload.urls.join('\n') : ''
+  certId.value = payload.certId ? String(payload.certId) : ''
+  scriptId.value = Number(payload.scriptId || t.payload) || undefined
   resetBackupFields()
   if (structuredTypes.includes(form.value.type)) {
     try {
@@ -155,34 +173,45 @@ function buildPayload(): string | null {
     case 'cut_website_log':
     case 'clean':
       return ''
+    case 'script':
+      return scriptId.value ? JSON.stringify({ scriptId: Number(scriptId.value) }) : ''
   }
   return form.value.payload
 }
 
+function readPayload(raw: string): Record<string, unknown> {
+  try {
+    return JSON.parse(raw) || {}
+  }
+  catch {
+    return {}
+  }
+}
+
 async function save() {
-  if (!form.value.name || !form.value.cron) {
+  if (!form.value.name || (schedule.value.kind === 'cron' && !schedule.value.cron)) {
     useFaToast().warning(i18n.global.t('cron.requireNameCron'))
     return
   }
-  if (isBackupType.value || noPayloadTypes.includes(form.value.type) || form.value.type === 'curl' || form.value.type === 'cert_renew') {
+  if (isBackupType.value || noPayloadTypes.includes(form.value.type) || ['curl', 'cert_renew', 'script'].includes(form.value.type)) {
     const payload = buildPayload()
     if (payload === null) {
       return
     }
     form.value.payload = payload
   }
-  else if (!form.value.command) {
+  else if (form.value.type === 'shell' && !form.value.command) {
     useFaToast().warning(i18n.global.t('cron.requireCommand'))
     return
   }
   saving.value = true
   try {
     if (isCreate.value) {
-      await apiCron.create(form.value)
+      await apiCron.create({ ...form.value, schedule: schedule.value })
       useFaToast().success(i18n.global.t('cron.created'))
     }
     else {
-      await apiCron.update(editorId.value, form.value)
+      await apiCron.update(editorId.value, { ...form.value, schedule: schedule.value })
       useFaToast().success(i18n.global.t('cron.saved'))
     }
     editorVisible.value = false
@@ -210,7 +239,7 @@ async function runNow(t: CronTask) {
   try {
     await apiCron.run(t.id)
     useFaToast().success(i18n.global.t('cron.runTriggered'))
-    setTimeout(load, 800)
+    setTimeout(load, 800, true)
   }
   catch (e: any) {
     useFaToast().error(i18n.global.t('cron.runFailed'), { description: e?.message })
@@ -247,16 +276,33 @@ const expanded = ref<CronTaskLog | null>(null)
 async function openLogs(taskId?: number) {
   logsTaskId.value = taskId
   logsPage.value = 1
+  logs.value = []
+  expanded.value = null
   logsVisible.value = true
   await loadLogs()
 }
 
-async function loadLogs() {
+async function loadLogs(quiet = false) {
+  const taskId = logsTaskId.value
+  const page = logsPage.value
+  if (quiet && logsLoading.value) {
+    return
+  }
   logsLoading.value = true
   try {
-    const res = await apiCron.logs(logsTaskId.value, logsPage.value, 20)
-    logs.value = res.items
-    logsTotal.value = res.total
+    const res = await apiCron.logs(taskId, page, 20)
+    if (taskId === logsTaskId.value && page === logsPage.value) {
+      logs.value = res.items
+      logsTotal.value = res.total
+      if (expanded.value) {
+        expanded.value = res.items.find(item => item.id === expanded.value?.id) || null
+      }
+    }
+  }
+  catch (e) {
+    if (!quiet) {
+      useFaToast().error(i18n.global.t('cron.opFailed'), { description: e instanceof Error ? e.message : undefined })
+    }
   }
   finally {
     logsLoading.value = false
@@ -264,13 +310,44 @@ async function loadLogs() {
 }
 
 function fmtTime(iso?: string | null) {
-  return iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—'
+  return formatScheduleDate(iso)
+}
+
+function taskSchedule(t: CronTask): ScheduleSpec {
+  return t.schedule || { kind: 'cron', cron: t.cron }
+}
+
+function taskNode(t: CronTask) {
+  if (!t.nodeId || t.nodeId === 'local') {
+    return i18n.global.t('components.ydNodeSelect.local')
+  }
+  return nodeDisplayName(cronNodes.value.find(n => n.id === t.nodeId) || { id: t.nodeId, name: '' })
 }
 
 onMounted(() => {
   load()
   loadStorageAccounts()
+  api.get('api/v1/nodes', { silent: true }).then((res) => {
+    cronNodes.value = res.data as NodeItem[]
+  }).catch(() => {})
 })
+
+let active = true
+onActivated(() => {
+  active = true
+})
+onDeactivated(() => {
+  active = false
+})
+const { pause: stopRefresh } = useIntervalFn(() => {
+  if (active && !editorVisible.value) {
+    void load(true)
+    if (logsVisible.value) {
+      void loadLogs(true)
+    }
+  }
+}, 5000)
+onBeforeUnmount(stopRefresh)
 
 // ---- 脚本库（M36） ----
 const scriptsVisible = ref(false)
@@ -362,30 +439,21 @@ async function runScript(s: ScriptItem) {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="calendar-clock" :size="24" />
-          <span>{{ $t('cron.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('cron.description') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton variant="outline" size="sm" @click="openScripts()">
-          <FaIcon name="i-lucide:scroll" class="mr-1" /> {{ $t('cron.scripts') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openLogs()">
-          <FaIcon name="i-lucide:scroll-text" class="mr-1" /> {{ $t('cron.allRecords') }}
-        </FaButton>
-        <FaButton v-auth="['cron:write']" size="sm" @click="openCreate">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('cron.newTask') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar>
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="openScripts()">
+            <FaIcon name="i-lucide:scroll" class="mr-1" /> {{ $t('cron.scripts') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="openLogs()">
+            <FaIcon name="i-lucide:scroll-text" class="mr-1" /> {{ $t('cron.allRecords') }}
+          </FaButton>
+          <FaButton v-auth="['cron:write']" size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('cron.newTask') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+
       <YdDataTable
         :columns="taskColumns"
         :rows="tasks"
@@ -394,48 +462,65 @@ async function runScript(s: ScriptItem) {
         :empty-text="$t('cron.noTasks')"
       >
         <template #cell-name="{ item: t }">
-          <div class="font-medium">{{ t.name }}</div>
-          <div class="text-xs text-muted-foreground">{{ $t('cron.timeout', { n: t.timeoutSecs }) }}</div>
+          <div class="font-medium">
+            {{ t.name }}
+          </div>
+          <div class="text-xs text-muted-foreground">
+            {{ taskNode(t) }} · {{ $t('cron.timeout', { n: t.timeoutSecs }) }}
+          </div>
         </template>
         <template #cell-cron="{ item: t }">
-          <span class="font-mono text-xs">{{ t.cron }}</span>
+          <div class="text-xs font-medium">
+            {{ $t(`automation.kind.${taskSchedule(t).kind}`) }}
+          </div>
+          <div class="text-xs text-muted-foreground max-w-52 break-words">
+            {{ scheduleDescription(taskSchedule(t)) }}
+          </div>
+          <div v-if="t.nextRunAt && taskSchedule(t).kind === 'cron'" class="text-xs text-muted-foreground">
+            {{ $t('automation.next') }} {{ formatScheduleDate(t.nextRunAt, taskSchedule(t).timeZone) }}
+          </div>
         </template>
         <template #cell-command="{ item: t }">
-          <span class="block max-w-72 truncate font-mono text-xs text-muted-foreground" :title="t.command">{{ t.command }}</span>
+          <span class="text-xs text-muted-foreground font-mono max-w-72 block truncate" :title="t.command">{{ t.command }}</span>
         </template>
         <template #cell-status="{ item: t }">
-          <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs" :class="t.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
-            <span class="inline-block size-1.5 rounded-full" :class="t.enabled ? 'animate-pulse bg-current' : 'bg-current'" />
+          <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 items-center" :class="t.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
+            <span class="rounded-full size-1.5 inline-block" :class="t.enabled ? 'animate-pulse bg-current' : 'bg-current'" />
             {{ t.enabled ? $t('common.enabled') : $t('common.disabled') }}
           </span>
+          <div v-if="t.enabled && t.scheduleStatus" class="text-xs text-muted-foreground mt-1">
+            {{ scheduleStatus(t.scheduleStatus) }}
+          </div>
           <span
             v-if="t.lastSuccess !== null && t.lastSuccess !== undefined"
-            class="ml-1.5 rounded-full px-2 py-0.5 text-xs"
+            class="text-xs ml-1.5 px-2 py-0.5 rounded-full"
             :class="t.lastSuccess ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-600'"
           >
             {{ t.lastSuccess ? $t('common.success') : $t('common.failed') }}
           </span>
         </template>
         <template #cell-lastRun="{ item: t }">
-          <span class="text-xs tabular-nums text-muted-foreground">{{ fmtTime(t.lastRunAt) }}</span>
+          <span class="text-xs text-muted-foreground tabular-nums">{{ fmtTime(t.lastRunAt) }}</span>
         </template>
         <template #cell-actions="{ item: t }">
-          <div class="flex items-center justify-end gap-1">
+          <div class="flex gap-1 items-center justify-end">
             <FaButton v-auth="['cron:write']" variant="outline" size="sm" @click="runNow(t)">
               {{ $t('cron.run') }}
             </FaButton>
             <FaButton variant="ghost" size="sm" @click="openLogs(t.id)">
               {{ $t('cron.record') }}
             </FaButton>
-            <FaButton variant="ghost" size="icon-sm" :title="t.enabled ? $t('common.disabled') : $t('common.enabled')" @click="toggle(t)">
+            <FaButton v-auth="['cron:write']" variant="ghost" size="icon-sm" :title="t.enabled ? $t('common.disabled') : $t('common.enabled')" @click="toggle(t)">
               <FaIcon :name="t.enabled ? 'i-lucide:pause' : 'i-lucide:play'" class="text-sm" />
             </FaButton>
-            <FaButton variant="ghost" size="icon-sm" :title="$t('common.edit')" @click="openEdit(t)">
+            <FaButton v-auth="['cron:write']" variant="ghost" size="icon-sm" :title="$t('common.edit')" @click="openEdit(t)">
               <FaIcon name="i-lucide:pen-line" class="text-sm" />
             </FaButton>
-            <FaButton variant="ghost" size="icon-sm" :title="$t('common.delete')" @click="remove(t)">
-              <FaIcon name="i-lucide:trash" class="text-sm" />
-            </FaButton>
+            <FaDropdown v-auth="['cron:write']" :items="[[{ label: $t('common.delete'), variant: 'destructive', handle: () => remove(t) }]]">
+              <FaButton variant="ghost" size="icon-sm" :title="$t('common.operation')" :aria-label="$t('common.operation')">
+                <FaIcon name="i-lucide:ellipsis" />
+              </FaButton>
+            </FaDropdown>
           </div>
         </template>
       </YdDataTable>
@@ -444,12 +529,12 @@ async function runScript(s: ScriptItem) {
     <!-- 创建/编辑 -->
     <FaModal v-model="editorVisible" :title="isCreate ? $t('cron.createTitle') : $t('cron.editTitle', { name: form.name })" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.taskName') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.taskName') }}</span>
           <FaInput v-model="form.name" :placeholder="$t('cron.namePh')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.taskType') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.taskType') }}</span>
           <YdSelect
             v-model="form.type"
             :options="[
@@ -469,50 +554,49 @@ async function runScript(s: ScriptItem) {
             button-class="flex-1"
           />
         </div>
-        <div v-if="form.type === 'shell'" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nodes.targetNode') }}</span>
+        <div v-if="form.type === 'shell' || form.type === 'script'" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nodes.targetNode') }}</span>
           <YdNodeSelect
             v-model="form.nodeId"
-            local-value=""
             :nodes="cronNodes"
             size="default"
           />
         </div>
-        <div v-if="form.type === 'shell'" class="flex items-start gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.command') }}</span>
+        <div v-if="form.type === 'shell'" class="flex gap-3 items-start">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.command') }}</span>
           <textarea
             v-model="form.command"
-            class="h-24 w-full flex-1 resize-y rounded-md border border-input bg-background p-2 font-mono text-[13px] outline-none focus:ring-1 focus:ring-primary"
+            class="text-[13px] font-mono p-2 outline-none border border-input rounded-md bg-background flex-1 h-24 w-full resize-y focus:ring-1 focus:ring-primary"
             :placeholder="$t('cron.cmdPh')"
             spellcheck="false"
           />
         </div>
-        <div v-if="form.type === 'db_backup'" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.instanceId') }}</span>
+        <div v-if="form.type === 'db_backup'" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.instanceId') }}</span>
           <FaInput v-model="backupFields.dbId" type="number" :placeholder="$t('cron.instanceIdPh')" class="flex-1" />
         </div>
-        <div v-if="form.type === 'site_backup'" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.siteName') }}</span>
+        <div v-if="form.type === 'site_backup'" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.siteName') }}</span>
           <FaInput v-model="backupFields.siteName" :placeholder="$t('cron.siteNamePh')" class="flex-1" />
         </div>
         <template v-if="form.type === 'dir_backup'">
-          <div class="flex items-center gap-3">
-            <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.srcDir') }}</span>
+          <div class="flex gap-3 items-center">
+            <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.srcDir') }}</span>
             <FaInput v-model="backupFields.srcDir" :placeholder="$t('cron.srcDirPh')" class="flex-1" />
           </div>
-          <div class="flex items-center gap-3">
-            <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.archiveName') }}</span>
+          <div class="flex gap-3 items-center">
+            <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.archiveName') }}</span>
             <FaInput v-model="backupFields.name" :placeholder="$t('cron.archiveNamePh')" class="flex-1" />
           </div>
         </template>
-        <div v-if="form.type === 'compose_backup'" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.projectName') }}</span>
+        <div v-if="form.type === 'compose_backup'" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.projectName') }}</span>
           <FaInput v-model="backupFields.project" :placeholder="$t('cron.projectNamePh')" class="flex-1" />
         </div>
         <template v-if="isBackupType">
-          <div class="flex items-center gap-3">
-            <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.remoteStorage') }}</span>
-            <div class="flex flex-1 items-center gap-2">
+          <div class="flex gap-3 items-center">
+            <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.remoteStorage') }}</span>
+            <div class="flex flex-1 gap-2 items-center">
               <YdSelect
                 v-model="backupFields.storageAccountId" class="w-52"
                 :options="[{ label: $t('cron.localOnly'), value: 0 }, ...storageAccounts.map(a => ({ label: a.name, value: a.id }))]"
@@ -527,52 +611,50 @@ async function runScript(s: ScriptItem) {
             </div>
           </div>
         </template>
-        <div v-if="form.type === 'curl'" class="flex items-start gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.urlList') }}</span>
+        <div v-if="form.type === 'curl'" class="flex gap-3 items-start">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.urlList') }}</span>
           <textarea
             v-model="curlUrls"
-            class="h-20 w-full flex-1 resize-y rounded-md border border-input bg-background p-2 font-mono text-[13px] outline-none focus:ring-1 focus:ring-primary"
+            class="text-[13px] font-mono p-2 outline-none border border-input rounded-md bg-background flex-1 h-20 w-full resize-y focus:ring-1 focus:ring-primary"
             :placeholder="$t('cron.urlListPh')"
             spellcheck="false"
           />
         </div>
-        <div v-if="form.type === 'cert_renew'" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.certId') }}</span>
+        <div v-if="form.type === 'cert_renew'" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.certId') }}</span>
           <FaInput v-model="certId" type="number" :placeholder="$t('cron.certIdPh')" class="flex-1" />
         </div>
-        <div v-if="form.type === 'cut_website_log'" class="flex items-center gap-3 text-xs text-muted-foreground">
-          <span class="w-24 shrink-0">{{ $t('cron.note') }}</span>
+        <div v-if="form.type === 'cut_website_log'" class="text-xs text-muted-foreground flex gap-3 items-center">
+          <span class="shrink-0 w-24">{{ $t('cron.note') }}</span>
           <span>{{ $t('cron.cutLogNote') }}</span>
         </div>
-        <div v-if="form.type === 'clean'" class="flex items-center gap-3 text-xs text-muted-foreground">
-          <span class="w-24 shrink-0">{{ $t('cron.note') }}</span>
+        <div v-if="form.type === 'clean'" class="text-xs text-muted-foreground flex gap-3 items-center">
+          <span class="shrink-0 w-24">{{ $t('cron.note') }}</span>
           <span>{{ $t('cron.cleanNote') }}</span>
         </div>
-        <div v-if="form.type === 'container_op'" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.containerOp') }}</span>
-          <FaInput v-model="form.payload" placeholder='{"container":"web","action":"restart"}' class="flex-1" />
+        <div v-if="form.type === 'container_op'" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.containerOp') }}</span>
+          <FaInput v-model="form.payload" placeholder="{&quot;container&quot;:&quot;web&quot;,&quot;action&quot;:&quot;restart&quot;}" class="flex-1" />
         </div>
-        <div v-if="form.type === 'script'" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.scriptId') }}</span>
-          <FaInput v-model="form.payload" type="number" :placeholder="$t('cron.scriptIdPh')" class="flex-1" />
+        <div v-if="form.type === 'script'" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.scriptId') }}</span>
+          <FaInput v-model="scriptId" type="number" :placeholder="$t('cron.scriptIdPh')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.cronExpr') }}</span>
-          <FaInput v-model="form.cron" :placeholder="$t('cron.cronExprPh')" class="flex-1" />
-        </div>
-        <div class="flex gap-1.5">
-          <button
+        <YdScheduleFields v-model="schedule" />
+        <div v-if="schedule.kind === 'cron'" class="flex flex-wrap gap-1.5">
+          <FaButton
             v-for="preset in ['*/1 * * * *', '*/5 * * * *', '0 * * * *', '0 3 * * *', '0 3 * * 1']"
             :key="preset"
-            type="button"
-            class="cursor-pointer rounded-md border px-2 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent/50"
-            @click="form.cron = preset"
+            size="sm"
+            variant="outline"
+            class="text-xs text-muted-foreground font-mono"
+            @click="schedule.cron = preset"
           >
             {{ preset }}
-          </button>
+          </FaButton>
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('cron.timeoutSecs') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('cron.timeoutSecs') }}</span>
           <FaInput v-model="form.timeoutSecs" type="number" class="w-32" />
         </div>
       </div>
@@ -588,51 +670,61 @@ async function runScript(s: ScriptItem) {
 
     <!-- 执行记录 -->
     <FaModal v-model="logsVisible" :title="logsTaskId ? $t('cron.recordsTitle', { id: logsTaskId }) : $t('cron.allRecords')" class="max-w-4xl!" :destroy-on-close="true">
-      <div class="overflow-hidden rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+      <div class="border rounded-lg overflow-x-auto">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-3 py-2">{{ $t('cron.startTime') }}</th>
-              <th class="px-3 py-2">{{ $t('cron.task') }}</th>
-              <th class="px-3 py-2">{{ $t('cron.trigger') }}</th>
-              <th class="px-3 py-2">{{ $t('cron.result') }}</th>
-              <th class="px-3 py-2 text-right">{{ $t('cron.duration') }}</th>
+              <th class="px-3 py-2">
+                {{ $t('cron.startTime') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('cron.task') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('cron.trigger') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('cron.result') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('cron.duration') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="logsLoading && !logs.length">
-              <td colspan="5" class="px-3 py-8 text-center text-muted-foreground">
+              <td colspan="5" class="text-muted-foreground px-3 py-8 text-center">
                 {{ $t('common.loading') }}
               </td>
             </tr>
             <tr v-else-if="!logs.length">
-              <td colspan="5" class="px-3 py-8 text-center text-muted-foreground">
+              <td colspan="5" class="text-muted-foreground px-3 py-8 text-center">
                 {{ $t('cron.noRecords') }}
               </td>
             </tr>
             <template v-for="l in logs" :key="l.id">
-              <tr class="cursor-pointer border-t hover:bg-accent/30" @click="expanded = expanded?.id === l.id ? null : l">
-                <td class="px-3 py-2 text-xs tabular-nums text-muted-foreground">
+              <tr class="border-t cursor-pointer hover:bg-accent/30" @click="expanded = expanded?.id === l.id ? null : l">
+                <td class="text-xs text-muted-foreground px-3 py-2 tabular-nums">
                   {{ fmtTime(l.startAt) }}
                 </td>
                 <td class="px-3 py-2">
                   {{ l.taskName }}
                 </td>
-                <td class="px-3 py-2 text-xs text-muted-foreground">
-                  {{ l.trigger === 'cron' ? $t('cron.triggerCron') : $t('cron.triggerManual') }}
+                <td class="text-xs text-muted-foreground px-3 py-2">
+                  {{ $t(`automation.kind.${l.trigger}`) }}
                 </td>
                 <td class="px-3 py-2">
-                  <span class="rounded-full px-2 py-0.5 text-xs" :class="l.success ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-600'">
-                    {{ l.success ? $t('common.success') : $t('common.failed') }}
+                  <span class="text-xs px-2 py-0.5 rounded-full" :class="l.success ? 'bg-emerald-500/10 text-emerald-600' : l.status === 'running' ? 'bg-muted text-muted-foreground' : 'bg-red-500/10 text-red-600'">
+                    {{ scheduleStatus(l.status || (l.endAt ? l.success ? 'success' : 'failed' : 'running')) }}
                   </span>
                 </td>
-                <td class="px-3 py-2 text-right text-xs tabular-nums text-muted-foreground">
+                <td class="text-xs text-muted-foreground px-3 py-2 text-right tabular-nums">
                   {{ (l.durationMs / 1000).toFixed(1) }}s
                 </td>
               </tr>
               <tr v-if="expanded?.id === l.id">
-                <td colspan="5" class="bg-muted/30 p-0">
-                  <pre class="max-h-64 overflow-auto p-3 font-mono text-xs leading-relaxed">{{ l.output || $t('cron.noOutput') }}</pre>
+                <td colspan="5" class="p-0 bg-muted/30">
+                  <pre class="text-xs leading-relaxed font-mono p-3 max-h-64 overflow-auto">{{ l.output || $t('cron.noOutput') }}</pre>
                 </td>
               </tr>
             </template>
@@ -640,7 +732,7 @@ async function runScript(s: ScriptItem) {
         </table>
       </div>
       <div class="mt-3 flex justify-end">
-        <div class="flex items-center gap-2 text-sm text-muted-foreground">
+        <div class="text-sm text-muted-foreground flex gap-2 items-center">
           <FaButton variant="outline" size="sm" :disabled="logsPage <= 1" @click="logsPage--; loadLogs()">
             {{ $t('cron.prevPage') }}
           </FaButton>
@@ -660,32 +752,38 @@ async function runScript(s: ScriptItem) {
     <!-- M36：脚本库 -->
     <FaModal v-model="scriptsVisible" :title="$t('cron.scripts')" class="max-w-3xl!" :destroy-on-close="true">
       <div v-if="scriptMode === 'list'">
-        <div class="mb-2 flex items-center gap-2">
+        <div class="mb-2 flex gap-2 items-center">
           <span class="text-xs text-muted-foreground">{{ $t('cron.scriptsDesc') }}</span>
           <FaButton size="sm" class="ml-auto" @click="newScript">
             <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('cron.newScript') }}
           </FaButton>
         </div>
-        <div class="overflow-hidden rounded-lg border">
-          <table class="w-full text-sm">
-            <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+        <div class="border rounded-lg overflow-hidden">
+          <table class="text-sm w-full">
+            <thead class="text-xs text-muted-foreground text-left bg-muted/50">
               <tr>
-                <th class="px-3 py-2">{{ $t('common.name') }}</th>
-                <th class="hidden px-3 py-2 md:table-cell">{{ $t('cron.contentPreview') }}</th>
-                <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+                <th class="px-3 py-2">
+                  {{ $t('common.name') }}
+                </th>
+                <th class="px-3 py-2 hidden md:table-cell">
+                  {{ $t('cron.contentPreview') }}
+                </th>
+                <th class="px-3 py-2 text-right">
+                  {{ $t('common.operation') }}
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!scripts.length">
-                <td colspan="3" class="px-3 py-8 text-center text-muted-foreground">
+                <td colspan="3" class="text-muted-foreground px-3 py-8 text-center">
                   {{ $t('cron.noScripts') }}
                 </td>
               </tr>
               <tr v-for="s in scripts" :key="s.id" class="border-t hover:bg-accent/30">
-                <td class="px-3 py-2 font-medium">
+                <td class="font-medium px-3 py-2">
                   {{ s.name }}
                 </td>
-                <td class="hidden max-w-64 truncate px-3 py-2 font-mono text-xs text-muted-foreground md:table-cell">
+                <td class="text-xs text-muted-foreground font-mono px-3 py-2 max-w-64 hidden truncate md:table-cell">
                   {{ s.content.split('\n')[0] }}
                 </td>
                 <td class="px-3 py-2 text-right">
@@ -703,18 +801,18 @@ async function runScript(s: ScriptItem) {
             </tbody>
           </table>
         </div>
-        <div v-if="runResult" class="mt-3 rounded-lg border p-3" :class="runResult.success ? 'border-emerald-500/30' : 'border-red-500/40'">
-          <div class="mb-1 text-xs" :class="runResult.success ? 'text-emerald-600' : 'text-red-500'">
+        <div v-if="runResult" class="mt-3 p-3 border rounded-lg" :class="runResult.success ? 'border-emerald-500/30' : 'border-red-500/40'">
+          <div class="text-xs mb-1" :class="runResult.success ? 'text-emerald-600' : 'text-red-500'">
             {{ runResult.name }} · {{ runResult.success ? $t('common.success') : $t('common.failed') }}
           </div>
-          <pre class="max-h-40 overflow-auto font-mono text-xs leading-relaxed">{{ runResult.output }}</pre>
+          <pre class="text-xs leading-relaxed font-mono max-h-40 overflow-auto">{{ runResult.output }}</pre>
         </div>
       </div>
       <div v-else class="flex flex-col gap-3">
         <FaInput v-model="scriptForm.name" :placeholder="$t('cron.scriptNamePh')" class="w-full" />
         <textarea
           v-model="scriptForm.content"
-          class="h-56 w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-[13px] outline-none focus:ring-1 focus:ring-primary"
+          class="text-[13px] font-mono p-2 outline-none border border-input rounded-md bg-background h-56 w-full resize-y focus:ring-1 focus:ring-primary"
           :placeholder="$t('cron.scriptContentPh')"
           spellcheck="false"
         />

@@ -18,32 +18,39 @@ const keys = ref<RedisKeyItem[]>([])
 const cursor = ref('0')
 const scanning = ref(false)
 const selected = ref('')
+let scanRequest = 0
 
 async function scan(reset = true) {
+  const request = ++scanRequest
   scanning.value = true
   try {
-    const r = await apiDBA.redisKeys(props.instanceId, props.db, pattern.value || '*', reset ? '0' : cursor.value)
-    keys.value = reset ? r.keys : [...keys.value, ...r.keys]
-    cursor.value = r.cursor
+    const result = await apiDBA.redisKeys(props.instanceId, props.db, pattern.value || '*', reset ? '0' : cursor.value)
+    if (request === scanRequest) {
+      const merged = new Map((reset ? [] : keys.value).map(key => [key.name, key]))
+      for (const key of result.keys ?? []) {
+        merged.set(key.name, key)
+      }
+      keys.value = [...merged.values()]
+      cursor.value = result.cursor
+    }
   }
   catch (e: any) {
-    toast.error(i18n.global.t('dbadmin.redis.scanFailed'), { description: e?.message })
+    if (request === scanRequest) {
+      toast.error(i18n.global.t('dbadmin.redis.scanFailed'), { description: e?.message })
+    }
   }
   finally {
-    scanning.value = false
+    if (request === scanRequest) {
+      scanning.value = false
+    }
   }
 }
-
-watch(() => [props.instanceId, props.db] as const, () => {
-  keys.value = []
-  selected.value = ''
-  detail.value = null
-  scan(true)
-}, { immediate: true })
 
 // ---- key 详情 ----
 const detail = ref<RedisKeyDetail | null>(null)
 const detailLoading = ref(false)
+const detailFailed = ref(false)
+let detailRequest = 0
 
 const TYPE_COLOR: Record<string, string> = {
   string: 'bg-sky-500/15 text-sky-600',
@@ -54,28 +61,40 @@ const TYPE_COLOR: Record<string, string> = {
   stream: 'bg-teal-500/15 text-teal-600',
 }
 
-async function selectKey(name: string) {
-  selected.value = name
-  detailLoading.value = true
-  editing.value = false
-  try {
-    detail.value = await apiDBA.redisKey(props.instanceId, props.db, name)
-  }
-  catch (e: any) {
-    toast.error(i18n.global.t('dbadmin.redis.keyLoadFailed'), { description: e?.message })
-    detail.value = null
-  }
-  finally {
-    detailLoading.value = false
-  }
-}
-
 // ---- 编辑（结构化行编辑；保存=整体替换并审计） ----
 const editing = ref(false)
 const editString = ref('')
 // 通用编辑行：hash(k+v) / zset(v=member+s=score) / list、set(v)
 const editRows = ref<{ k: string, v: string, s: string }[]>([])
 const editTTL = ref('')
+const consoleOpen = ref(false)
+
+async function selectKey(name: string) {
+  const request = ++detailRequest
+  selected.value = name
+  detail.value = null
+  detailLoading.value = true
+  detailFailed.value = false
+  editing.value = false
+  try {
+    const row = await apiDBA.redisKey(props.instanceId, props.db, name)
+    if (request === detailRequest) {
+      detail.value = row
+      editTTL.value = row.ttl >= 0 ? String(row.ttl) : ''
+    }
+  }
+  catch (e: any) {
+    if (request === detailRequest) {
+      detailFailed.value = true
+      toast.error(i18n.global.t('dbadmin.redis.keyLoadFailed'), { description: e?.message })
+    }
+  }
+  finally {
+    if (request === detailRequest) {
+      detailLoading.value = false
+    }
+  }
+}
 
 function buildEditRows() {
   const d = detail.value
@@ -156,8 +175,10 @@ async function saveKey() {
   try {
     await apiDBA.redisKeyWrite(props.instanceId, { db: props.db, name: d.name, type: d.type, value })
     toast.success(i18n.global.t('dbadmin.redis.written'))
-    editing.value = false
-    selectKey(d.name)
+    if (selected.value === d.name) {
+      editing.value = false
+      selectKey(d.name)
+    }
   }
   catch (e: any) {
     toast.error(i18n.global.t('dbadmin.redis.writeFailed'), { description: e?.message })
@@ -176,8 +197,12 @@ async function delKey() {
   try {
     await apiDBA.redisKeyDelete(props.instanceId, { db: props.db, name: d.name })
     toast.success(i18n.global.t('dbadmin.common.deleted'))
-    selected.value = ''
-    detail.value = null
+    if (selected.value === d.name) {
+      detailRequest++
+      selected.value = ''
+      detail.value = null
+      detailLoading.value = false
+    }
     scan(true)
   }
   catch (e: any) {
@@ -199,7 +224,9 @@ async function saveTTL() {
   try {
     await apiDBA.redisKeyTTL(props.instanceId, { db: props.db, name: d.name, ttl })
     toast.success(ttl < 0 ? i18n.global.t('dbadmin.redis.ttlPermanent') : i18n.global.t('dbadmin.redis.ttlSet', { n: ttl }))
-    selectKey(d.name)
+    if (selected.value === d.name) {
+      selectKey(d.name)
+    }
   }
   catch (e: any) {
     toast.error(i18n.global.t('dbadmin.redis.setFailed'), { description: e?.message })
@@ -231,189 +258,290 @@ async function execCommand() {
     scan(true)
   }
 }
+watch(() => [props.instanceId, props.db] as const, () => {
+  detailRequest++
+  keys.value = []
+  selected.value = ''
+  detail.value = null
+  detailLoading.value = false
+  scan(true)
+}, { immediate: true })
+
+onBeforeUnmount(() => {
+  scanRequest++
+  detailRequest++
+})
 </script>
 
 <template>
-  <div class="flex size-full min-h-0 flex-col gap-3 lg:flex-row">
-    <!-- key 列表（窄屏堆叠为顶部限高面板） -->
-    <div class="flex w-64 shrink-0 flex-col gap-2 max-lg:h-44 max-lg:w-full">
-      <div class="flex items-center gap-1">
-        <input
-          v-model="pattern"
-          class="flex-1 rounded-md border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
-          :placeholder="$t('dbadmin.redis.patternPlaceholder')"
-          @keydown.enter="scan(true)"
-        >
-        <FaButton size="sm" :loading="scanning" @click="scan(true)">{{ $t('dbadmin.redis.scan') }}</FaButton>
-      </div>
-      <div class="min-h-0 flex-1 overflow-auto rounded-md border">
-        <button
-          v-for="k in keys"
-          :key="k.name"
-          type="button"
-          class="flex w-full items-center gap-1.5 px-2 py-1 text-left font-mono text-xs transition-colors hover:bg-accent/50"
-          :class="{ 'bg-primary/10': selected === k.name }"
-          :title="k.name"
-          @click="selectKey(k.name)"
-        >
-          <span class="shrink-0 rounded px-1 text-[9px]" :class="TYPE_COLOR[k.type] ?? 'bg-muted text-muted-foreground'">{{ k.type }}</span>
-          <span class="truncate">{{ k.name }}</span>
-        </button>
-        <div v-if="!keys.length && !scanning" class="px-2 py-4 text-center text-xs text-muted-foreground">{{ $t('dbadmin.redis.noKeys') }}</div>
-      </div>
-      <button
-        v-if="cursor !== '0'"
-        type="button"
-        class="rounded border px-2 py-1 text-xs hover:bg-accent/50"
-        :disabled="scanning"
-        @click="scan(false)"
-      >
-        {{ $t('dbadmin.redis.loadMore', { cursor }) }}
-      </button>
+  <div class="redis-workbench flex flex-col gap-2 size-full min-h-0 min-w-0">
+    <div class="flex shrink-0 justify-end">
+      <FaButton size="sm" variant="outline" :aria-expanded="consoleOpen" @click="consoleOpen = !consoleOpen">
+        <FaIcon name="i-lucide:terminal" /> {{ $t('dbadmin.redis.consoleToggle') }}
+      </FaButton>
     </div>
-
-    <!-- 详情：查看（结构化）/ 编辑（行编辑） -->
-    <div class="flex min-h-0 flex-1 flex-col rounded-md border">
-      <div class="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
-        <template v-if="detail">
-          <span class="font-mono text-sm font-medium">{{ detail.name }}</span>
-          <span class="rounded px-1.5 py-0.5 text-[10px]" :class="TYPE_COLOR[detail.type] ?? 'bg-muted'">{{ detail.type }}</span>
-          <span class="text-muted-foreground">{{ detail.length }} {{ detail.type === 'string' ? 'bytes' : $t('dbadmin.redis.items') }}<span v-if="detail.preview">{{ $t('dbadmin.redis.previewTruncated') }}</span></span>
-          <span class="text-muted-foreground">
-            {{ $t('dbadmin.redis.ttlLabel') }}<span :class="detail.ttl >= 0 ? 'text-amber-600' : ''">{{ detail.ttl >= 0 ? `${detail.ttl}s` : $t('dbadmin.redis.neverExpires') }}</span>
-          </span>
-          <span class="flex-1" />
-          <input
-            v-model="editTTL"
-            class="w-28 rounded border border-input bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
-            :placeholder="$t('dbadmin.redis.ttlPlaceholder')"
+    <div class="redis-main flex-1 gap-3 grid min-w-0">
+      <!-- key 列表（窄屏堆叠为顶部限高面板） -->
+      <div class="flex flex-col gap-2 min-h-0 min-w-0">
+        <div class="flex gap-1 items-center">
+          <FaInput
+            v-model="pattern"
+            class="flex-1 min-w-0" input-class="font-mono text-xs"
+            :placeholder="$t('dbadmin.redis.patternPlaceholder')"
+            @keydown.enter="scan(true)"
+          />
+          <FaButton size="sm" :loading="scanning" @click="scan(true)">
+            {{ $t('dbadmin.redis.scan') }}
+          </FaButton>
+        </div>
+        <div class="border rounded-md flex-1 min-h-0 overflow-auto">
+          <FaButton
+            v-for="k in keys"
+            :key="k.name"
+            variant="ghost" size="sm"
+            class="text-xs font-mono px-2 w-full justify-start"
+            :class="{ 'bg-primary/10': selected === k.name }"
+            :title="k.name"
+            @click="selectKey(k.name)"
           >
-          <FaButton size="sm" @click="saveTTL">{{ $t('dbadmin.redis.setTtl') }}</FaButton>
-          <template v-if="editableType">
-            <template v-if="!editing">
-              <FaButton size="sm" type="primary" @click="startEdit">{{ $t('common.edit') }}</FaButton>
-            </template>
-            <template v-else>
-              <FaButton size="sm" @click="cancelEdit">{{ $t('common.cancel') }}</FaButton>
-              <FaButton size="sm" type="primary" @click="saveKey">{{ $t('dbadmin.common.saveChanges') }}</FaButton>
-            </template>
-          </template>
-          <FaButton size="sm" status="danger" @click="delKey">{{ $t('common.delete') }}</FaButton>
-        </template>
+            <span class="text-[9px] px-1 rounded shrink-0" :class="TYPE_COLOR[k.type] ?? 'bg-muted text-muted-foreground'">{{ k.type }}</span>
+            <span class="truncate">{{ k.name }}</span>
+          </FaButton>
+          <div v-if="!keys.length && !scanning" class="text-xs text-muted-foreground px-2 py-4 text-center">
+            {{ $t('dbadmin.redis.noKeys') }}
+          </div>
+        </div>
+        <FaButton
+          v-if="cursor !== '0'" variant="outline" size="sm"
+          :disabled="scanning"
+          @click="scan(false)"
+        >
+          {{ $t('dbadmin.redis.loadMore', { cursor }) }}
+        </FaButton>
       </div>
 
-      <div class="min-h-0 flex-1 overflow-auto p-3">
-        <div v-if="!selected" class="flex size-full items-center justify-center text-sm text-muted-foreground">
-          {{ $t('dbadmin.redis.selectKeyHint') }}
-        </div>
-        <div v-else-if="detailLoading" class="flex size-full items-center justify-center text-sm text-muted-foreground">
-          {{ $t('common.loading') }}
-        </div>
-
-        <!-- 编辑态 -->
-        <template v-else-if="detail && editing">
-          <textarea v-if="detail.type === 'string'" v-model="editString" class="h-72 w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs outline-none focus:ring-1 focus:ring-primary" spellcheck="false" />
-          <div v-else class="space-y-1.5">
-            <div v-for="(row, i) in editRows" :key="i" class="flex items-center gap-1.5">
-              <input
-                v-if="detail.type === 'hash'"
-                v-model="row.k"
-                class="w-40 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
-                placeholder="field"
-              >
-              <input
-                v-model="row.v"
-                class="flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
-                :placeholder="detail.type === 'zset' ? 'member' : 'value'"
-              >
-              <input
-                v-if="detail.type === 'zset'"
-                v-model="row.s"
-                class="w-24 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
-                placeholder="score"
-              >
-              <button type="button" class="rounded p-1 text-muted-foreground hover:text-red-500" :title="$t('dbadmin.common.deleteRow')" @click="removeRow(i)">
-                <YdMorphIcon name="trash" :size="13" />
-              </button>
-            </div>
-            <FaButton v-if="detail.type !== 'string'" size="sm" variant="outline" @click="addRow">
-              <YdMorphIcon name="plus" :size="12" /> {{ $t('dbadmin.redis.addRow') }}
+      <!-- 详情：查看（结构化）/ 编辑（行编辑） -->
+      <div class="border rounded-lg flex flex-col min-h-0 min-w-0">
+        <div class="text-xs px-3 py-2 border-b flex flex-wrap gap-2 items-center">
+          <template v-if="detail">
+            <span class="text-sm font-medium font-mono min-w-0 break-all">{{ detail.name }}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded" :class="TYPE_COLOR[detail.type] ?? 'bg-muted'">{{ detail.type }}</span>
+            <span class="text-muted-foreground">{{ detail.length }} {{ detail.type === 'string' ? 'bytes' : $t('dbadmin.redis.items') }}<span v-if="detail.preview">{{ $t('dbadmin.redis.previewTruncated') }}</span></span>
+            <span class="text-muted-foreground">
+              {{ $t('dbadmin.redis.ttlLabel') }}<span :class="detail.ttl >= 0 ? 'text-amber-600' : ''">{{ detail.ttl >= 0 ? `${detail.ttl}s` : $t('dbadmin.redis.neverExpires') }}</span>
+            </span>
+            <span class="flex-1" />
+            <FaInput
+              v-model="editTTL"
+              class="w-32" input-class="text-xs"
+              :placeholder="$t('dbadmin.redis.ttlPlaceholder')"
+            />
+            <FaButton size="sm" @click="saveTTL">
+              {{ $t('dbadmin.redis.setTtl') }}
             </FaButton>
-            <p class="text-xs text-muted-foreground">{{ $t('dbadmin.redis.editHint') }}</p>
+            <template v-if="editableType">
+              <template v-if="!editing">
+                <FaButton size="sm" @click="startEdit">
+                  {{ $t('common.edit') }}
+                </FaButton>
+              </template>
+              <template v-else>
+                <FaButton size="sm" @click="cancelEdit">
+                  {{ $t('common.cancel') }}
+                </FaButton>
+                <FaButton size="sm" @click="saveKey">
+                  {{ $t('dbadmin.common.saveChanges') }}
+                </FaButton>
+              </template>
+            </template>
+            <FaButton size="sm" variant="ghost" class="text-destructive!" @click="delKey">
+              {{ $t('common.delete') }}
+            </FaButton>
+          </template>
+        </div>
+
+        <div class="p-3 flex-1 min-h-0 overflow-auto">
+          <div v-if="!selected" class="text-sm text-muted-foreground flex size-full items-center justify-center">
+            {{ $t('dbadmin.redis.selectKeyHint') }}
           </div>
-        </template>
-
-        <!-- 查看态（结构化） -->
-        <template v-else-if="detail">
-          <pre v-if="detail.type === 'string'" class="max-h-full overflow-auto whitespace-pre-wrap rounded-md bg-muted/30 p-3 font-mono text-xs leading-relaxed">{{ detail.binary ? detail.string : (detail.string || $t('dbadmin.redis.emptyString')) }}</pre>
-
-          <table v-else-if="detail.type === 'hash'" class="w-full text-xs">
-            <thead class="bg-muted/50 text-left text-muted-foreground"><tr><th class="px-2 py-1.5">field</th><th class="px-2 py-1.5">value</th></tr></thead>
-            <tbody>
-              <tr v-for="(v, k) in detail.hash" :key="k" class="border-t hover:bg-accent/30">
-                <td class="px-2 py-1 font-mono text-emerald-700">{{ k }}</td>
-                <td class="break-all px-2 py-1 font-mono">{{ v }}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <table v-else-if="detail.type === 'zset'" class="w-full text-xs">
-            <thead class="bg-muted/50 text-left text-muted-foreground"><tr><th class="w-10 px-2 py-1.5">#</th><th class="px-2 py-1.5">member</th><th class="px-2 py-1.5 text-right">score</th></tr></thead>
-            <tbody>
-              <tr v-for="(z, i) in detail.zset" :key="i" class="border-t hover:bg-accent/30">
-                <td class="px-2 py-1 tabular-nums text-muted-foreground">{{ i + 1 }}</td>
-                <td class="break-all px-2 py-1 font-mono">{{ z.member }}</td>
-                <td class="px-2 py-1 text-right font-mono tabular-nums text-rose-600">{{ z.score }}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <table v-else-if="detail.type === 'list'" class="w-full text-xs">
-            <tbody>
-              <tr v-for="(v, i) in detail.list" :key="i" class="border-t hover:bg-accent/30">
-                <td class="w-10 px-2 py-1 text-right tabular-nums text-muted-foreground">{{ i }}</td>
-                <td class="break-all px-2 py-1 font-mono">{{ v }}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div v-else-if="detail.type === 'set'" class="flex flex-wrap gap-1.5">
-            <span v-for="(v, i) in detail.set" :key="i" class="break-all rounded-md bg-amber-500/10 px-2 py-1 font-mono text-xs">{{ v }}</span>
+          <div v-else-if="detailLoading" class="text-sm text-muted-foreground flex size-full items-center justify-center">
+            {{ $t('common.loading') }}
           </div>
 
-          <div v-else-if="detail.type === 'stream'" class="space-y-1.5">
-            <div v-for="e in detail.stream" :key="e.id" class="rounded border p-2 font-mono text-xs">
-              <div class="text-muted-foreground">{{ e.id }}</div>
-              <div v-for="(v, k) in e.fields" :key="k">{{ k }}: {{ v }}</div>
+          <p v-else-if="detailFailed" class="text-sm text-destructive p-4" role="alert">
+            {{ $t('dbadmin.redis.keyLoadFailed') }}
+          </p>
+
+          <!-- 编辑态 -->
+          <template v-else-if="detail && editing">
+            <FaTextarea v-if="detail.type === 'string'" v-model="editString" rows="7" class="w-full" input-class="font-mono text-xs" spellcheck="false" />
+            <div v-else class="space-y-1.5">
+              <div v-for="(row, i) in editRows" :key="i" class="flex flex-wrap gap-1.5 items-center">
+                <FaInput
+                  v-if="detail.type === 'hash'"
+                  v-model="row.k"
+                  class="min-w-0 w-32" input-class="font-mono text-xs"
+                  placeholder="field"
+                />
+                <FaInput
+                  v-model="row.v"
+                  class="flex-1 min-w-24" input-class="font-mono text-xs"
+                  :placeholder="detail.type === 'zset' ? 'member' : 'value'"
+                />
+                <FaInput
+                  v-if="detail.type === 'zset'"
+                  v-model="row.s"
+                  class="min-w-0 w-20" input-class="font-mono text-xs"
+                  placeholder="score"
+                />
+                <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :title="$t('dbadmin.common.deleteRow')" @click="removeRow(i)">
+                  <YdMorphIcon name="trash" :size="13" />
+                </FaButton>
+              </div>
+              <FaButton v-if="detail.type !== 'string'" size="sm" variant="outline" @click="addRow">
+                <YdMorphIcon name="plus" :size="12" /> {{ $t('dbadmin.redis.addRow') }}
+              </FaButton>
+              <p class="text-xs text-muted-foreground">
+                {{ $t('dbadmin.redis.editHint') }}
+              </p>
             </div>
-          </div>
+          </template>
 
-          <div v-if="detail.preview" class="mt-2 rounded bg-amber-500/10 px-2 py-1 text-xs text-amber-600">
-            {{ $t('dbadmin.redis.largeValue', { n: detail.length }) }}
-          </div>
-        </template>
+          <!-- 查看态（结构化） -->
+          <template v-else-if="detail">
+            <pre v-if="detail.type === 'string'" class="text-xs leading-relaxed font-mono p-3 rounded-md bg-muted/30 max-h-full whitespace-pre-wrap overflow-auto">{{ detail.binary ? detail.string : (detail.string || $t('dbadmin.redis.emptyString')) }}</pre>
+
+            <table v-else-if="detail.type === 'hash'" class="text-xs w-full">
+              <thead class="text-muted-foreground text-left bg-muted/50">
+                <tr>
+                  <th class="px-2 py-1.5">
+                    field
+                  </th><th class="px-2 py-1.5">
+                    value
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(v, k) in detail.hash" :key="k" class="border-t hover:bg-accent/30">
+                  <td class="text-emerald-700 font-mono px-2 py-1">
+                    {{ k }}
+                  </td>
+                  <td class="font-mono px-2 py-1 break-all">
+                    {{ v }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table v-else-if="detail.type === 'zset'" class="text-xs w-full">
+              <thead class="text-muted-foreground text-left bg-muted/50">
+                <tr>
+                  <th class="px-2 py-1.5 w-10">
+                    #
+                  </th><th class="px-2 py-1.5">
+                    member
+                  </th><th class="px-2 py-1.5 text-right">
+                    score
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(z, i) in detail.zset" :key="i" class="border-t hover:bg-accent/30">
+                  <td class="text-muted-foreground px-2 py-1 tabular-nums">
+                    {{ i + 1 }}
+                  </td>
+                  <td class="font-mono px-2 py-1 break-all">
+                    {{ z.member }}
+                  </td>
+                  <td class="text-rose-600 font-mono px-2 py-1 text-right tabular-nums">
+                    {{ z.score }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table v-else-if="detail.type === 'list'" class="text-xs w-full">
+              <tbody>
+                <tr v-for="(v, i) in detail.list" :key="i" class="border-t hover:bg-accent/30">
+                  <td class="text-muted-foreground px-2 py-1 text-right w-10 tabular-nums">
+                    {{ i }}
+                  </td>
+                  <td class="font-mono px-2 py-1 break-all">
+                    {{ v }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div v-else-if="detail.type === 'set'" class="flex flex-wrap gap-1.5">
+              <span v-for="(v, i) in detail.set" :key="i" class="text-xs font-mono px-2 py-1 rounded-md bg-amber-500/10 break-all">{{ v }}</span>
+            </div>
+
+            <div v-else-if="detail.type === 'stream'" class="space-y-1.5">
+              <div v-for="e in detail.stream" :key="e.id" class="text-xs font-mono p-2 border rounded">
+                <div class="text-muted-foreground">
+                  {{ e.id }}
+                </div>
+                <div v-for="(v, k) in e.fields" :key="k">
+                  {{ k }}: {{ v }}
+                </div>
+              </div>
+            </div>
+
+            <div v-if="detail.preview" class="text-xs text-amber-600 mt-2 px-2 py-1 rounded bg-amber-500/10">
+              {{ $t('dbadmin.redis.largeValue', { n: detail.length }) }}
+            </div>
+          </template>
+        </div>
       </div>
     </div>
 
-    <!-- 命令控制台（窄屏堆叠为底部限高面板） -->
-    <div class="flex w-80 shrink-0 flex-col rounded-md border max-lg:h-48 max-lg:w-full">
-      <div class="border-b px-2 py-1.5 text-xs font-medium text-muted-foreground">{{ $t('dbadmin.redis.consoleTitle') }}</div>
-      <div class="min-h-0 flex-1 overflow-auto p-2 font-mono text-xs">
+    <div v-if="consoleOpen" class="border rounded-lg flex shrink-0 flex-col h-40 min-w-0">
+      <div class="text-xs text-muted-foreground font-medium px-2 py-1.5 border-b">
+        {{ $t('dbadmin.redis.consoleTitle') }}
+      </div>
+      <div class="text-xs font-mono p-2 flex-1 min-h-0 overflow-auto">
         <div v-for="(l, i) in consoleLines" :key="i" class="mb-1.5">
-          <div class="text-primary">&gt; {{ l.cmd }}</div>
+          <div class="text-primary">
+            &gt; {{ l.cmd }}
+          </div>
           <pre class="whitespace-pre-wrap" :class="l.ok ? '' : 'text-red-500'">{{ l.out }}</pre>
         </div>
-        <div v-if="!consoleLines.length" class="text-muted-foreground">{{ $t('dbadmin.redis.consoleHint') }}</div>
+        <div v-if="!consoleLines.length" class="text-muted-foreground">
+          {{ $t('dbadmin.redis.consoleHint') }}
+        </div>
       </div>
-      <div class="border-t p-2">
-        <input
+      <div class="p-2 border-t flex gap-2 items-center">
+        <FaInput
           v-model="consoleInput"
-          class="w-full rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+          class="flex-1 min-w-0" input-class="font-mono text-xs"
           placeholder="GET foo"
           :disabled="consoleBusy"
           @keydown.enter="execCommand"
-        >
+        />
+        <FaButton size="sm" :loading="consoleBusy" @click="execCommand">
+          {{ $t('dbadmin.workbench.execute') }}
+        </FaButton>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.redis-workbench {
+  container-type: inline-size;
+}
+
+.redis-main {
+  grid-template-rows: 9rem minmax(12rem, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 36rem) {
+  .redis-main {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(10rem, 28%) minmax(0, 1fr);
+    min-block-size: 14rem;
+  }
+}
+</style>

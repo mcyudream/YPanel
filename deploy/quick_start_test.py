@@ -20,7 +20,7 @@ import unittest
 
 
 SCRIPT = Path(__file__).with_name("quick_start.sh")
-VERSION = "v0.9.51"
+VERSION = "v0.9.52"
 LATEST = {
     "gitlab": "https://gitlab.yudream.online/api/v4/projects/yudream%2Fypanel/releases/permalink/latest",
     "gitee": "https://gitee.com/api/v5/repos/mcyudream/ypanel/releases/latest",
@@ -257,7 +257,7 @@ if kind == "legacy": time.sleep(30)
         self.release("github")
         self.curl_fixtures[asset_urls("gitlab")[0]] = {"body": f"{'0' * 64}  ypanel-linux-amd64.tar.gz\n"}
         result = self.run_install()
-        self.assertIn("gitlab v0.9.51：发行包 SHA-256 校验失败", result.stdout)
+        self.assertIn("gitlab v0.9.52：发行包 SHA-256 校验失败", result.stdout)
         self.assertEqual(self.requests(), [*asset_urls("gitlab"), asset_urls("gitee")[0], *asset_urls("github")])
 
     def test_invalid_source_or_tag_fails_before_network(self):

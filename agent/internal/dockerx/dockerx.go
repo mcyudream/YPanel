@@ -4,15 +4,15 @@ package dockerx
 
 import (
 	"context"
-	"strings"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
-	"github.com/moby/moby/client"
 	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 	"github.com/ypanel/shared/dto"
 	"github.com/ypanel/shared/errs"
 )
@@ -122,6 +122,35 @@ func (m *Manager) List(ctx context.Context) ([]dto.ContainerItem, error) {
 			})
 		}
 		out = append(out, item)
+	}
+	return out, nil
+}
+
+// ListCompose 返回编排查询所需的容器摘要。项目名为空时查询所有 Compose 容器。
+func (m *Manager) ListCompose(ctx context.Context, project string) ([]dto.ContainerItem, error) {
+	cli, err := m.getClient()
+	if err != nil {
+		return nil, err
+	}
+	label := LabelComposeProject
+	if project != "" {
+		label += "=" + project
+	}
+	list, err := cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", label),
+	})
+	if err != nil {
+		return nil, errs.Wrapc(errs.CodeFileOpFailed, "docker list: "+err.Error())
+	}
+	out := make([]dto.ContainerItem, 0, len(list.Items))
+	for _, c := range list.Items {
+		out = append(out, dto.ContainerItem{
+			Name:   containerName(c.Names),
+			Image:  c.Image,
+			State:  string(c.State),
+			Labels: c.Labels,
+		})
 	}
 	return out, nil
 }

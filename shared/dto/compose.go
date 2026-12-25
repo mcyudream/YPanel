@@ -90,39 +90,47 @@ type ExecResp struct {
 
 // CronTask 计划任务。
 type CronTask struct {
-	ID          uint       `json:"id"`
-	Name        string     `json:"name"`
-	Cron        string     `json:"cron"`
-	Command     string     `json:"command"`
-	Type        string     `json:"type,omitempty"`
-	Payload     string     `json:"payload,omitempty"`
-	Enabled     bool       `json:"enabled"`
-	TimeoutSecs int        `json:"timeoutSecs"`
-	LastRunAt   *time.Time `json:"lastRunAt"`
-	LastSuccess *bool      `json:"lastSuccess"`
-	CreatedAt   time.Time  `json:"createdAt"`
+	ID             uint         `json:"id"`
+	Name           string       `json:"name"`
+	Cron           string       `json:"cron"`
+	Command        string       `json:"command"`
+	Type           string       `json:"type,omitempty"`
+	Payload        string       `json:"payload,omitempty"`
+	NodeID         string       `json:"nodeId"`
+	Schedule       ScheduleSpec `json:"schedule"`
+	ScheduleStatus string       `json:"scheduleStatus"`
+	NextRunAt      *time.Time   `json:"nextRunAt,omitempty"`
+	Enabled        bool         `json:"enabled"`
+	TimeoutSecs    int          `json:"timeoutSecs"`
+	LastRunAt      *time.Time   `json:"lastRunAt"`
+	LastSuccess    *bool        `json:"lastSuccess"`
+	CreatedAt      time.Time    `json:"createdAt"`
 }
 
 // CronTaskCreateReq 创建任务。
 type CronTaskCreateReq struct {
-	Name        string `json:"name" binding:"required,max=64"`
-	Cron        string `json:"cron" binding:"required"`
-	Command     string `json:"command" binding:"max=8192"` // 类型化任务（备份/curl/清理等）可为空
-	Type        string `json:"type"`                       // shell（默认）/ db_backup / site_backup / dir_backup / compose_backup / curl / cut_website_log / clean / cert_renew / container_op / script
-	Payload     string `json:"payload"`                    // 类型参数 JSON
-	TimeoutSecs int    `json:"timeoutSecs"`                // 0 = 300
-	NodeID      string `json:"nodeId"`                     // M55 目标节点（空=local；shell/script 类在目标节点执行）
+	Name        string        `json:"name" binding:"required,max=64"`
+	Cron        string        `json:"cron"`
+	Command     string        `json:"command" binding:"max=8192"` // 类型化任务（备份/curl/清理等）可为空
+	Type        string        `json:"type"`                       // shell（默认）/ db_backup / site_backup / dir_backup / compose_backup / curl / cut_website_log / clean / cert_renew / container_op / script
+	Payload     string        `json:"payload"`                    // 类型参数 JSON
+	TimeoutSecs int           `json:"timeoutSecs"`                // 0 = 300
+	NodeID      string        `json:"nodeId"`                     // M55 目标节点（空=local；shell/script 类在目标节点执行）
+	Schedule    *ScheduleSpec `json:"schedule"`
+	Enabled     *bool         `json:"enabled"`
 }
 
 // CronTaskUpdateReq 更新任务（零值字段不更新）。
 type CronTaskUpdateReq struct {
-	Name        *string `json:"name" binding:"omitempty,max=64"`
-	Cron        *string `json:"cron" binding:"omitempty"`
-	Command     *string `json:"command" binding:"omitempty,max=8192"`
-	Type        *string `json:"type" binding:"omitempty,oneof=shell db_backup site_backup dir_backup compose_backup curl cut_website_log clean cert_renew container_op script"`
-	Payload     *string `json:"payload"`
-	TimeoutSecs *int    `json:"timeoutSecs" binding:"omitempty,min=1,max=86400"`
-	Enabled     *bool   `json:"enabled"`
+	Name        *string       `json:"name" binding:"omitempty,max=64"`
+	Cron        *string       `json:"cron" binding:"omitempty"`
+	Command     *string       `json:"command" binding:"omitempty,max=8192"`
+	Type        *string       `json:"type" binding:"omitempty,oneof=shell db_backup site_backup dir_backup compose_backup curl cut_website_log clean cert_renew container_op script"`
+	Payload     *string       `json:"payload"`
+	TimeoutSecs *int          `json:"timeoutSecs" binding:"omitempty,min=1,max=86400"`
+	Enabled     *bool         `json:"enabled"`
+	NodeID      *string       `json:"nodeId"`
+	Schedule    *ScheduleSpec `json:"schedule"`
 }
 
 // CronTaskLogItem 执行记录条目。
@@ -136,4 +144,6 @@ type CronTaskLogItem struct {
 	DurationMs int64      `json:"durationMs"`
 	Success    bool       `json:"success"`
 	Output     string     `json:"output"`
+	Status     string     `json:"status"`
+	NodeID     string     `json:"nodeId"`
 }

@@ -1,10 +1,15 @@
 <script setup lang="ts">
+import type { DbQueryResult } from '@/api/modules/dbadmin'
 // M68 Neo4j 图工作台：标签/关系侧栏 + 节点分页浏览（表格）+ Cypher 控制台 + 节点编辑 + 索引/约束。
-import { ref, watch, computed } from 'vue'
-const toast = useFaToast()
-import apiDBA, { type DbQueryResult } from '@/api/modules/dbadmin'
+import apiDBA from '@/api/modules/dbadmin'
+import { i18n } from '@/locales'
+import DataGrid from './DataGrid.vue'
 
 const props = defineProps<{ instanceId: number, db: string }>()
+const toast = useFaToast()
+const modal = useFaModal()
+const t = i18n.global.t
+const mode = ref<'nodes' | 'cypher'>('nodes')
 
 const labels = ref<{ name: string, nodes: number }[]>([])
 const relTypes = ref<{ name: string, nodes: number }[]>([])
@@ -23,6 +28,7 @@ const editProps = ref('{}')
 const editId = ref('')
 const editSaving = ref(false)
 const createOpen = ref(false)
+const creatingNode = ref(false)
 const createLabel = ref('')
 const createProps = ref('{}')
 
@@ -31,7 +37,7 @@ const cypher = ref('MATCH (n) RETURN n LIMIT 20')
 const cypherResult = ref<DbQueryResult | null>(null)
 const cypherRunning = ref(false)
 
-const totalPages = computed(() => Math.max(1, Math.ceil(nodesTotal.value / pageSize)))
+let nodesRequest = 0
 
 async function loadMeta() {
   metaLoading.value = true
@@ -39,11 +45,12 @@ async function loadMeta() {
     const meta = await apiDBA.neo4jMeta(props.instanceId, props.db)
     labels.value = meta.labels || []
     relTypes.value = meta.relTypes || []
-    if (!labels.value.find(l => l.name === activeLabel.value))
+    if (!labels.value.some(l => l.name === activeLabel.value)) {
       activeLabel.value = labels.value[0]?.name || ''
+    }
   }
   catch (e: any) {
-    toast.error(e?.message || '加载图元失败')
+    toast.error(t('dbadmin.neo4j.loadMetaFailed'), { description: e?.message })
   }
   finally {
     metaLoading.value = false
@@ -51,19 +58,31 @@ async function loadMeta() {
 }
 
 async function loadNodes() {
-  if (!activeLabel.value)
+  const request = ++nodesRequest
+  const label = activeLabel.value
+  if (!label) {
+    nodes.value = []
+    nodesTotal.value = 0
+    nodesLoading.value = false
     return
+  }
   nodesLoading.value = true
   try {
-    const r = await apiDBA.neo4jNodes(props.instanceId, props.db, activeLabel.value, (page.value - 1) * pageSize, pageSize)
-    nodes.value = (r.nodes || []).map(s => JSON.parse(s))
-    nodesTotal.value = r.total
+    const r = await apiDBA.neo4jNodes(props.instanceId, props.db, label, (page.value - 1) * pageSize, pageSize)
+    if (request === nodesRequest) {
+      nodes.value = (r.nodes || []).map(s => JSON.parse(s))
+      nodesTotal.value = r.total
+    }
   }
   catch (e: any) {
-    toast.error(e?.message || '加载节点失败')
+    if (request === nodesRequest) {
+      toast.error(t('dbadmin.neo4j.loadNodesFailed'), { description: e?.message })
+    }
   }
   finally {
-    nodesLoading.value = false
+    if (request === nodesRequest) {
+      nodesLoading.value = false
+    }
   }
 }
 
@@ -74,18 +93,23 @@ watch(() => [props.instanceId, props.db], () => {
 }, { immediate: true })
 
 watch(activeLabel, () => {
+  nodes.value = []
+  nodesTotal.value = 0
   page.value = 1
-  loadNodes()
-})
+}, { flush: 'sync' })
 
-watch(page, loadNodes)
+watch([activeLabel, page], loadNodes)
+onBeforeUnmount(() => {
+  nodesRequest++
+})
 
 const propKeys = computed(() => {
   const keys = new Set<string>()
   for (const n of nodes.value) {
     for (const k of Object.keys(n)) {
-      if (!k.startsWith('_'))
+      if (!k.startsWith('_')) {
         keys.add(k)
+      }
     }
   }
   return [...keys].slice(0, 6)
@@ -93,10 +117,12 @@ const propKeys = computed(() => {
 
 function cellOf(row: Record<string, any>, key: string) {
   const v = row[key]
-  if (v === null || v === undefined)
+  if (v === null || v === undefined) {
     return ''
-  if (typeof v === 'object')
+  }
+  if (typeof v === 'object') {
     return JSON.stringify(v)
+  }
   return String(v)
 }
 
@@ -104,8 +130,9 @@ function openEdit(row: Record<string, any>) {
   editId.value = JSON.stringify({ elementId: row._elementId, id: row._id })
   const propsOnly: Record<string, any> = {}
   for (const [k, v] of Object.entries(row)) {
-    if (!k.startsWith('_'))
+    if (!k.startsWith('_')) {
       propsOnly[k] = v
+    }
   }
   editProps.value = JSON.stringify(propsOnly, null, 2)
   editOpen.value = true
@@ -117,18 +144,18 @@ async function doSaveEdit() {
     JSON.parse(editProps.value)
   }
   catch {
-    toast.error('属性 JSON 不合法')
+    toast.error(t('dbadmin.neo4j.invalidProperties'))
     editSaving.value = false
     return
   }
   try {
     await apiDBA.neo4jNodeUpdate(props.instanceId, { db: props.db, id: editId.value, props: editProps.value })
-    toast.success('已更新节点属性')
+    toast.success(t('dbadmin.common.saved'))
     editOpen.value = false
     await loadNodes()
   }
   catch (e: any) {
-    toast.error(e?.message || '更新失败')
+    toast.error(t('dbadmin.common.saveFailed'), { description: e?.message })
   }
   finally {
     editSaving.value = false
@@ -136,49 +163,66 @@ async function doSaveEdit() {
 }
 
 async function doCreate() {
-  if (!createLabel.value.trim()) {
-    toast.warning('标签必填')
+  const label = createLabel.value.trim()
+  if (!label || creatingNode.value) {
     return
   }
   try {
     JSON.parse(createProps.value)
   }
   catch {
-    toast.error('属性 JSON 不合法')
+    toast.error(t('dbadmin.neo4j.invalidProperties'))
     return
   }
+  creatingNode.value = true
   try {
-    await apiDBA.neo4jNodeCreate(props.instanceId, { db: props.db, label: createLabel.value, props: createProps.value })
-    toast.success('节点已创建')
+    await apiDBA.neo4jNodeCreate(props.instanceId, { db: props.db, label, props: createProps.value })
+    toast.success(t('dbadmin.neo4j.nodeCreated'))
     createOpen.value = false
-    activeLabel.value = createLabel.value
     await loadMeta()
+    if (activeLabel.value === label) {
+      await loadNodes()
+    }
+    else {
+      activeLabel.value = label
+    }
   }
   catch (e: any) {
-    toast.error(e?.message || '创建失败')
+    toast.error(t('dbadmin.common.createFailed'), { description: e?.message })
+  }
+  finally {
+    creatingNode.value = false
   }
 }
 
 async function doDelete(row: Record<string, any>, detach = true) {
+  const ok = await modal.confirm({
+    title: t('dbadmin.neo4j.deleteNode'),
+    content: t('dbadmin.neo4j.deleteNodeConfirm', { id: row._elementId ?? row._id }),
+  })
+  if (!ok) {
+    return
+  }
   try {
     await apiDBA.neo4jNodeDelete(props.instanceId, { db: props.db, id: JSON.stringify({ elementId: row._elementId, id: row._id }), detach })
-    toast.success('节点已删除')
+    toast.success(t('dbadmin.common.deleted'))
     await Promise.all([loadNodes(), loadMeta()])
   }
   catch (e: any) {
-    toast.error(e?.message || '删除失败')
+    toast.error(t('dbadmin.common.deleteFailed'), { description: e?.message })
   }
 }
 
 async function runCypher() {
-  if (!cypher.value.trim())
+  if (!cypher.value.trim() || cypherRunning.value) {
     return
+  }
   cypherRunning.value = true
   try {
     cypherResult.value = await apiDBA.neo4jCypher(props.instanceId, props.db, cypher.value, 200)
   }
   catch (e: any) {
-    toast.error(e?.message || '执行失败')
+    toast.error(t('dbadmin.common.queryFailed'), { description: e?.message })
   }
   finally {
     cypherRunning.value = false
@@ -189,143 +233,166 @@ async function runCypher() {
 const schemaOpen = ref(false)
 const schemaRows = ref<Record<string, unknown>[]>([])
 const schemaTab = ref<'indexes' | 'constraints'>('indexes')
+const schemaLoading = ref(false)
+let schemaRequest = 0
 
 async function openSchema(tab: 'indexes' | 'constraints') {
+  const request = ++schemaRequest
+  schemaOpen.value = true
   schemaTab.value = tab
+  schemaRows.value = []
+  schemaLoading.value = true
   try {
-    schemaRows.value = tab === 'indexes'
+    const rows = tab === 'indexes'
       ? await apiDBA.neo4jIndexes(props.instanceId, props.db)
       : await apiDBA.neo4jConstraints(props.instanceId, props.db)
+    if (request === schemaRequest) {
+      schemaRows.value = rows ?? []
+    }
   }
   catch (e: any) {
-    toast.error(e?.message || '加载失败')
+    if (request === schemaRequest) {
+      toast.error(t('dbadmin.meta.loadFailed'), { description: e?.message })
+    }
   }
-  schemaOpen.value = true
+  finally {
+    if (request === schemaRequest) {
+      schemaLoading.value = false
+    }
+  }
 }
 
 // 索引创建
 const idxOpen = ref(false)
 const idxForm = ref({ name: '', label: '', props: '', unique: false })
+const indexSaving = ref(false)
 
 function openIndexCreate() {
-  idxForm.value = { name: '', label: activeLabel.value, props: '', unique: false }
+  idxForm.value = { name: '', label: activeLabel.value, props: '', unique: schemaTab.value === 'constraints' }
   idxOpen.value = true
 }
 
 async function doIndexCreate() {
   const propsList = idxForm.value.props.split(',').map(s => s.trim()).filter(Boolean)
-  if (!idxForm.value.label || !propsList.length) {
-    toast.warning('标签与属性（逗号分隔）必填')
+  if (!idxForm.value.label.trim() || !propsList.length || indexSaving.value) {
     return
   }
+  indexSaving.value = true
   try {
     await apiDBA.neo4jIndexCreate(props.instanceId, { db: props.db, name: idxForm.value.name || undefined, label: idxForm.value.label, props: propsList, unique: idxForm.value.unique })
-    toast.success(idxForm.value.unique ? '唯一约束已创建' : '索引已创建')
+    toast.success(t(idxForm.value.unique ? 'dbadmin.neo4j.constraintCreated' : 'dbadmin.common.indexCreated'))
     idxOpen.value = false
     await openSchema(idxForm.value.unique ? 'constraints' : 'indexes')
   }
   catch (e: any) {
-    toast.error(e?.message || '创建失败')
+    toast.error(t('dbadmin.common.createFailed'), { description: e?.message })
+  }
+  finally {
+    indexSaving.value = false
   }
 }
 
 async function doIndexDrop(name: unknown) {
+  const ok = await modal.confirm({
+    title: t('common.delete'),
+    content: t('dbadmin.neo4j.deleteSchemaConfirm', { name: String(name) }),
+  })
+  if (!ok) {
+    return
+  }
   try {
     await apiDBA.neo4jIndexDrop(props.instanceId, { db: props.db, name: String(name) })
-    toast.success('已删除')
+    toast.success(t('dbadmin.common.deleted'))
     await openSchema(schemaTab.value)
   }
   catch (e: any) {
-    toast.error(e?.message || '删除失败')
+    toast.error(t('dbadmin.common.deleteFailed'), { description: e?.message })
   }
 }
 </script>
 
 <template>
-  <div class="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-[220px_1fr]">
-    <!-- 侧栏：标签 + 关系类型 -->
-    <div class="min-h-0 overflow-auto rounded-lg border bg-background p-2">
-      <div class="mb-1 flex items-center justify-between px-1">
-        <span class="text-xs font-medium text-muted-foreground">标签</span>
-        <FaButton variant="ghost" size="sm" @click="createOpen = true">
-          + 节点
+  <div class="neo4j-workbench flex flex-col gap-3 size-full min-h-0 min-w-0">
+    <div class="flex shrink-0 flex-wrap gap-2 items-center">
+      <FaTabs
+        v-model="mode" :list="[
+          { label: $t('dbadmin.neo4j.nodes'), value: 'nodes' },
+          { label: 'Cypher', value: 'cypher' },
+        ]"
+      />
+      <div class="ml-auto flex flex-wrap gap-2 items-center">
+        <FaButton variant="outline" size="sm" @click="openSchema('indexes')">
+          {{ $t('dbadmin.meta.indexes') }}
         </FaButton>
-      </div>
-      <button
-        v-for="l in labels" :key="l.name" type="button"
-        class="mb-0.5 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent/50"
-        :class="{ 'bg-accent font-medium': activeLabel === l.name }"
-        @click="activeLabel = l.name"
-      >
-        <span class="size-2 shrink-0 rounded-full bg-sky-500" />
-        <span class="min-w-0 flex-1 truncate">{{ l.name }}</span>
-        <span class="text-[10px] text-muted-foreground">{{ l.nodes }}</span>
-      </button>
-      <div class="mb-1 mt-3 px-1 text-xs font-medium text-muted-foreground">
-        关系类型
-      </div>
-      <div v-for="r in relTypes" :key="r.name" class="flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground">
-        <span class="size-2 shrink-0 rounded-full bg-violet-500" />
-        <span class="min-w-0 flex-1 truncate">{{ r.name }}</span>
-        <span class="text-[10px]">{{ r.nodes }}</span>
+        <FaButton variant="outline" size="sm" @click="openSchema('constraints')">
+          {{ $t('dbadmin.neo4j.constraints') }}
+        </FaButton>
+        <FaButton v-if="mode === 'nodes'" size="sm" @click="createLabel = activeLabel; createProps = '{}'; createOpen = true">
+          <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.neo4j.createNode') }}
+        </FaButton>
       </div>
     </div>
 
-    <!-- 主区 -->
-    <div class="flex min-h-0 min-w-0 flex-col gap-3">
-      <!-- 节点表 -->
-      <FaCard :padding="false" class="min-h-0 flex-1 overflow-hidden">
-        <div class="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-          <span class="text-sm font-medium">{{ activeLabel || '（选择标签）' }}</span>
-          <span class="text-xs text-muted-foreground">共 {{ nodesTotal }} 节点</span>
-          <span class="flex-1" />
-          <FaButton variant="ghost" size="sm" @click="openSchema('indexes')">
-            索引
-          </FaButton>
-          <FaButton variant="ghost" size="sm" @click="openSchema('constraints')">
-            约束
-          </FaButton>
+    <div v-if="mode === 'nodes'" class="neo4j-nodes flex-1 gap-3 grid min-h-0 min-w-0">
+      <div class="neo4j-labels p-2 border rounded-lg min-h-0 min-w-0 overflow-auto" :aria-busy="metaLoading">
+        <div class="text-xs text-muted-foreground font-medium px-2 py-1">
+          {{ $t('dbadmin.neo4j.labels') }}
         </div>
-        <div class="max-h-[46vh] overflow-auto">
-          <table class="w-full text-sm">
-            <thead class="sticky top-0 bg-muted/60 text-left text-xs text-muted-foreground">
+        <p v-if="metaLoading" class="text-xs text-muted-foreground px-2 py-1">
+          {{ $t('common.loading') }}
+        </p>
+        <FaButton
+          v-for="label in labels" :key="label.name" variant="ghost" size="sm" class="px-2 w-full justify-start"
+          :class="{ 'bg-primary/10 text-primary': activeLabel === label.name }"
+          :aria-current="activeLabel === label.name ? 'true' : undefined" :title="label.name" @click="activeLabel = label.name"
+        >
+          <span class="text-left flex-1 min-w-0 truncate">{{ label.name }}</span>
+          <span class="text-xs text-muted-foreground shrink-0">{{ label.nodes }}</span>
+        </FaButton>
+        <div v-if="relTypes.length" class="text-xs text-muted-foreground font-medium mt-2 px-2 pb-1 pt-2 border-t">
+          {{ $t('dbadmin.neo4j.relationships') }}
+        </div>
+        <div v-for="rel in relTypes" :key="rel.name" class="text-xs text-muted-foreground px-2 py-1 flex gap-2 items-center">
+          <span class="flex-1 min-w-0 truncate" :title="rel.name">{{ rel.name }}</span><span>{{ rel.nodes }}</span>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2 min-h-0 min-w-0">
+        <div class="border rounded-lg flex-1 min-h-0 overflow-auto" :aria-busy="nodesLoading">
+          <table class="text-sm w-full">
+            <thead class="text-xs text-muted-foreground text-left bg-muted top-0 sticky">
               <tr>
-                <th class="px-3 py-2 font-medium">
-                  id
+                <th class="font-medium px-3 py-2">
+                  ID
                 </th>
-                <th v-for="k in propKeys" :key="k" class="px-3 py-2 font-medium">
-                  {{ k }}
+                <th v-for="key in propKeys" :key="key" class="font-medium px-3 py-2 whitespace-nowrap">
+                  {{ key }}
                 </th>
-                <th class="px-3 py-2 text-right font-medium">
-                  操作
+                <th class="font-medium px-3 py-2 text-right">
+                  {{ $t('common.operation') }}
                 </th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="nodesLoading">
-                <td :colspan="propKeys.length + 2" class="px-3 py-8 text-center text-muted-foreground">
-                  加载中…
+              <tr v-if="nodesLoading || !nodes.length">
+                <td :colspan="propKeys.length + 2" class="text-sm text-muted-foreground px-3 py-6 text-center">
+                  {{ $t(nodesLoading ? 'common.loading' : activeLabel ? 'dbadmin.neo4j.noNodes' : 'dbadmin.neo4j.selectLabel') }}
                 </td>
               </tr>
-              <tr v-else-if="!nodes.length">
-                <td :colspan="propKeys.length + 2" class="px-3 py-8 text-center text-muted-foreground">
-                  {{ activeLabel ? '该标签暂无节点' : '从左侧选择标签浏览节点' }}
-                </td>
-              </tr>
-              <tr v-for="(row, i) in nodes" v-else :key="row._elementId || i" class="border-t border-border/60 hover:bg-muted/30">
-                <td class="px-3 py-2 font-mono text-xs text-muted-foreground">
+              <tr v-for="(row, i) in nodes" v-else :key="row._elementId || i" class="border-t hover:bg-accent/30">
+                <td class="text-xs text-muted-foreground font-mono px-3 py-2">
                   {{ row._id }}
                 </td>
-                <td v-for="k in propKeys" :key="k" class="max-w-[220px] truncate px-3 py-2 font-mono text-xs" :title="cellOf(row, k)">
-                  {{ cellOf(row, k) }}
+                <td v-for="key in propKeys" :key="key" class="text-xs font-mono px-3 py-2 max-w-56 truncate" :title="cellOf(row, key)">
+                  {{ cellOf(row, key) }}
                 </td>
-                <td class="px-3 py-2 text-right">
+                <td class="px-2 py-2 text-right">
                   <div class="inline-flex gap-1">
-                    <FaButton variant="ghost" size="sm" @click="openEdit(row)">
-                      编辑
+                    <FaButton variant="ghost" size="icon-sm" :aria-label="$t('common.edit')" :title="$t('common.edit')" @click="openEdit(row)">
+                      <FaIcon name="i-lucide:pencil" />
                     </FaButton>
-                    <FaButton variant="ghost" size="sm" class="text-destructive!" @click="doDelete(row)">
-                      删除
+                    <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :aria-label="$t('common.delete')" :title="$t('common.delete')" @click="doDelete(row)">
+                      <FaIcon name="i-lucide:trash-2" />
                     </FaButton>
                   </div>
                 </td>
@@ -333,141 +400,118 @@ async function doIndexDrop(name: unknown) {
             </tbody>
           </table>
         </div>
-        <div class="flex items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
-          <FaButton variant="ghost" size="sm" :disabled="page <= 1" @click="page--">
-            上一页
-          </FaButton>
-          <span>{{ page }} / {{ totalPages }}</span>
-          <FaButton variant="ghost" size="sm" :disabled="page >= totalPages" @click="page++">
-            下一页
-          </FaButton>
+        <div v-if="activeLabel" class="text-xs text-muted-foreground flex flex-wrap gap-2 items-center justify-between">
+          <span>{{ $t('common.total', { n: nodesTotal }) }}</span>
+          <FaPagination v-if="nodesTotal > pageSize" v-model:page="page" :size="pageSize" :total="nodesTotal" layout="pager" class="max-w-full overflow-x-auto" />
         </div>
-      </FaCard>
-
-      <!-- Cypher 控制台 -->
-      <FaCard :padding="false" class="shrink-0">
-        <div class="flex items-center gap-2 border-b px-3 py-2">
-          <span class="text-sm font-medium">Cypher</span>
-          <span class="text-xs text-muted-foreground">读语句只读会话、写语句自动计数反馈</span>
-          <span class="flex-1" />
-          <FaButton size="sm" :loading="cypherRunning" @click="runCypher">
-            执行 (Ctrl+Enter)
-          </FaButton>
-        </div>
-        <div class="p-2">
-          <textarea
-            v-model="cypher"
-            rows="3"
-            class="w-full resize-y rounded-md border bg-muted/30 p-2 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
-            @keydown.ctrl.enter.prevent="runCypher"
-          />
-          <div v-if="cypherResult" class="mt-2 max-h-[24vh] overflow-auto rounded border">
-            <table class="w-full text-xs">
-              <thead class="sticky top-0 bg-muted/60 text-left text-muted-foreground">
-                <tr>
-                  <th v-for="c in cypherResult.columns" :key="c" class="px-2 py-1.5 font-medium">
-                    {{ c }}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(row, ri) in cypherResult.rows" :key="ri" class="border-t border-border/60">
-                  <td v-for="(cell, ci) in row" :key="ci" class="max-w-[320px] truncate px-2 py-1.5 font-mono" :title="typeof cell === 'object' ? JSON.stringify(cell) : String(cell)">
-                    {{ typeof cell === 'object' ? JSON.stringify(cell) : cell }}
-                  </td>
-                </tr>
-                <tr v-if="!cypherResult.rows.length">
-                  <td :colspan="cypherResult.columns.length" class="px-2 py-3 text-center text-muted-foreground">
-                    {{ cypherResult.elapsed }} · 无行返回
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </FaCard>
+      </div>
     </div>
 
-    <!-- 节点编辑 -->
-    <FaModal v-model:open="editOpen" title="编辑节点属性" :ok-loading="editSaving" @ok="doSaveEdit" @cancel="editOpen = false">
-      <p class="mb-2 text-xs text-muted-foreground">
-        合并语义（SET +=）：键值覆盖、新键追加、显式 null 删除属性。定位：{{ editId }}
+    <div v-else class="flex flex-1 flex-col gap-2 min-h-0">
+      <FaTextarea v-model="cypher" rows="4" class="shrink-0 w-full" input-class="font-mono text-xs" aria-label="Cypher" spellcheck="false" @keydown.ctrl.enter.prevent="runCypher" />
+      <div class="flex flex-wrap gap-2 items-center justify-between">
+        <span class="text-xs text-muted-foreground">{{ $t('dbadmin.neo4j.cypherHint') }}</span>
+        <FaButton :loading="cypherRunning" size="sm" @click="runCypher">
+          <FaIcon name="i-lucide:play" /> {{ $t('dbadmin.neo4j.execute') }}
+        </FaButton>
+      </div>
+      <DataGrid
+        v-if="cypherResult" class="flex-1 min-h-36" :columns="cypherResult.columns" :rows="cypherResult.rows" :elapsed="cypherResult.elapsed" :loading="cypherRunning"
+      />
+    </div>
+
+    <FaModal v-model="editOpen" :title="$t('dbadmin.neo4j.editNode')" class="max-w-xl!">
+      <p class="text-xs text-muted-foreground mb-2 break-all">
+        {{ $t('dbadmin.neo4j.editHint', { id: editId }) }}
       </p>
-      <textarea v-model="editProps" rows="10" class="w-full rounded-md border bg-muted/30 p-2 font-mono text-xs" />
+      <FaTextarea v-model="editProps" rows="10" input-class="font-mono text-xs" :aria-label="$t('dbadmin.neo4j.properties')" />
+      <template #footer>
+        <FaButton variant="outline" @click="editOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="editSaving" @click="doSaveEdit">
+          {{ $t('common.save') }}
+        </FaButton>
+      </template>
     </FaModal>
 
-    <!-- 新建节点 -->
-    <FaModal v-model:open="createOpen" title="新建节点" @ok="doCreate" @cancel="createOpen = false">
-      <div class="flex flex-col gap-3">
-        <label class="flex flex-col gap-1 text-sm">
-          <span>标签 <span class="text-destructive">*</span></span>
-          <FaInput v-model="createLabel" placeholder="如 Person" />
+    <FaModal v-model="createOpen" :title="$t('dbadmin.neo4j.createNode')" class="max-w-xl!">
+      <div class="gap-3 grid">
+        <label class="text-sm gap-1 grid">
+          {{ $t('dbadmin.neo4j.label') }}
+          <FaInput v-model="createLabel" class="w-full" placeholder="Person" />
         </label>
-        <label class="flex flex-col gap-1 text-sm">
-          <span>属性 JSON</span>
-          <textarea v-model="createProps" rows="6" class="w-full rounded-md border bg-muted/30 p-2 font-mono text-xs" />
+        <label class="text-sm gap-1 grid">
+          {{ $t('dbadmin.neo4j.properties') }}
+          <FaTextarea v-model="createProps" rows="6" input-class="font-mono text-xs" />
         </label>
       </div>
+      <template #footer>
+        <FaButton variant="outline" @click="createOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :disabled="!createLabel.trim()" :loading="creatingNode" @click="doCreate">
+          {{ $t('common.create') }}
+        </FaButton>
+      </template>
     </FaModal>
 
-    <!-- 索引/约束 -->
-    <FaModal v-model:open="schemaOpen" :title="schemaTab === 'indexes' ? '索引' : '约束'" :footer="false" width="min(92vw, 680px)">
-      <div class="mb-2 flex gap-2">
-        <FaButton size="sm" :variant="schemaTab === 'indexes' ? 'default' : 'outline'" @click="openSchema('indexes')">
-          索引
-        </FaButton>
-        <FaButton size="sm" :variant="schemaTab === 'constraints' ? 'default' : 'outline'" @click="openSchema('constraints')">
-          约束
-        </FaButton>
-        <span class="flex-1" />
-        <FaButton size="sm" @click="openIndexCreate">
-          新建{{ schemaTab === 'indexes' ? '索引' : '唯一约束' }}
+    <FaModal v-model="schemaOpen" :title="$t(schemaTab === 'indexes' ? 'dbadmin.meta.indexes' : 'dbadmin.neo4j.constraints')" :footer="false" class="max-w-3xl!">
+      <div class="mb-3 flex flex-wrap gap-2 items-center">
+        <FaTabs
+          :model-value="schemaTab" :list="[
+            { label: $t('dbadmin.meta.indexes'), value: 'indexes' },
+            { label: $t('dbadmin.neo4j.constraints'), value: 'constraints' },
+          ]" @update:model-value="openSchema($event === 'constraints' ? 'constraints' : 'indexes')"
+        />
+        <FaButton class="ml-auto" size="sm" @click="openIndexCreate">
+          <FaIcon name="i-lucide:plus" /> {{ $t(schemaTab === 'indexes' ? 'dbadmin.meta.createIndex' : 'dbadmin.neo4j.createConstraint') }}
         </FaButton>
       </div>
-      <div class="max-h-[56vh] overflow-auto">
-        <table class="w-full text-xs">
-          <thead class="bg-muted/60 text-left text-muted-foreground">
+      <div class="border rounded-lg overflow-x-auto" :aria-busy="schemaLoading">
+        <table class="text-xs w-full">
+          <thead class="text-muted-foreground text-left bg-muted">
             <tr>
-              <th class="px-2 py-1.5 font-medium">
-                名称
+              <th class="px-2 py-2">
+                {{ $t('common.name') }}
               </th>
-              <th class="px-2 py-1.5 font-medium">
-                类型
+              <th class="px-2 py-2">
+                {{ $t('common.type') }}
               </th>
-              <th class="px-2 py-1.5 font-medium">
-                标签/关系
+              <th class="px-2 py-2">
+                {{ $t('dbadmin.neo4j.labels') }}
               </th>
-              <th class="px-2 py-1.5 font-medium">
-                属性
+              <th class="px-2 py-2">
+                {{ $t('dbadmin.neo4j.propertyNames') }}
               </th>
-              <th class="px-2 py-1.5 text-right font-medium">
-                操作
+              <th class="px-2 py-2 text-right">
+                {{ $t('common.operation') }}
               </th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(r, i) in schemaRows" :key="i" class="border-t border-border/60">
-              <td class="px-2 py-1.5 font-mono">
-                {{ r.name }}
+            <tr v-for="(row, i) in schemaRows" :key="i" class="border-t">
+              <td class="font-mono px-2 py-2">
+                {{ row.name }}
               </td>
-              <td class="px-2 py-1.5">
-                {{ r.type || r.state }}
+              <td class="px-2 py-2">
+                {{ row.type || row.state }}
               </td>
-              <td class="px-2 py-1.5 font-mono">
-                {{ (r.labelsOrTypes as string[] | undefined)?.join(', ') }}
+              <td class="font-mono px-2 py-2">
+                {{ (row.labelsOrTypes as string[] | undefined)?.join(', ') }}
               </td>
-              <td class="px-2 py-1.5 font-mono">
-                {{ (r.properties as string[] | undefined)?.join(', ') }}
+              <td class="font-mono px-2 py-2">
+                {{ (row.properties as string[] | undefined)?.join(', ') }}
               </td>
-              <td class="px-2 py-1.5 text-right">
-                <FaButton variant="ghost" size="sm" class="text-destructive!" @click="doIndexDrop(r.name)">
-                  删除
+              <td class="px-2 py-2 text-right">
+                <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :title="$t('common.delete')" :aria-label="$t('common.delete')" @click="doIndexDrop(row.name)">
+                  <FaIcon name="i-lucide:trash-2" />
                 </FaButton>
               </td>
             </tr>
             <tr v-if="!schemaRows.length">
-              <td colspan="5" class="px-2 py-6 text-center text-muted-foreground">
-                暂无{{ schemaTab === 'indexes' ? '索引' : '约束' }}
+              <td colspan="5" class="text-muted-foreground px-2 py-6 text-center">
+                {{ $t(schemaLoading ? 'common.loading' : 'common.noData') }}
               </td>
             </tr>
           </tbody>
@@ -475,26 +519,58 @@ async function doIndexDrop(name: unknown) {
       </div>
     </FaModal>
 
-    <!-- 新建索引/约束 -->
-    <FaModal v-model:open="idxOpen" :title="idxForm.unique ? '新建唯一约束' : '新建索引'" @ok="doIndexCreate" @cancel="idxOpen = false">
-      <div class="flex flex-col gap-3">
-        <label class="flex flex-col gap-1 text-sm">
-          <span>标签 <span class="text-destructive">*</span></span>
-          <FaInput v-model="idxForm.label" />
+    <FaModal v-model="idxOpen" :title="$t(idxForm.unique ? 'dbadmin.neo4j.createConstraint' : 'dbadmin.meta.createIndex')" class="max-w-lg!">
+      <div class="gap-3 grid">
+        <label class="text-sm gap-1 grid">
+          {{ $t('dbadmin.neo4j.label') }}
+          <FaInput v-model="idxForm.label" class="w-full" />
         </label>
-        <label class="flex flex-col gap-1 text-sm">
-          <span>属性（逗号分隔）<span class="text-destructive">*</span></span>
-          <FaInput v-model="idxForm.props" placeholder="如 email" />
+        <label class="text-sm gap-1 grid">
+          {{ $t('dbadmin.neo4j.propertyNames') }}
+          <FaInput v-model="idxForm.props" class="w-full" placeholder="email, name" />
         </label>
-        <label class="flex flex-col gap-1 text-sm">
-          <span>名称（可选，缺省自动生成）</span>
-          <FaInput v-model="idxForm.name" />
+        <label class="text-sm gap-1 grid">
+          {{ $t('common.name') }}
+          <FaInput v-model="idxForm.name" class="w-full" :placeholder="$t('dbadmin.common.autoGenerate')" />
         </label>
-        <label class="flex items-center gap-2 text-sm">
-          <input v-model="idxForm.unique" type="checkbox" class="accent-primary">
-          <span>唯一约束（UNIQUENESS）</span>
-        </label>
+        <FaCheckbox v-model="idxForm.unique">
+          {{ $t('dbadmin.neo4j.uniqueConstraint') }}
+        </FaCheckbox>
       </div>
+      <template #footer>
+        <FaButton variant="outline" @click="idxOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :disabled="!idxForm.label.trim() || !idxForm.props.trim()" :loading="indexSaving" @click="doIndexCreate">
+          {{ $t('common.create') }}
+        </FaButton>
+      </template>
     </FaModal>
   </div>
 </template>
+
+<style scoped>
+.neo4j-workbench {
+  container-type: inline-size;
+}
+
+.neo4j-nodes {
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.neo4j-labels {
+  max-block-size: 8rem;
+}
+
+@container (min-width: 35rem) {
+  .neo4j-nodes {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(9rem, 24%) minmax(0, 1fr);
+  }
+
+  .neo4j-labels {
+    max-block-size: none;
+  }
+}
+</style>

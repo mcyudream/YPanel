@@ -291,21 +291,33 @@ type AcmeAccount struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// CronTask 计划任务（shell 类型）。
+// CronTask 计划触发定义。工作流使用同一调度表，由独立接口管理。
 type CronTask struct {
-	ID          uint       `gorm:"primaryKey" json:"id"`
-	Name        string     `gorm:"size:64;not null" json:"name"`
-	Cron        string     `gorm:"size:32;not null" json:"cron"`
-	Command     string     `gorm:"type:text;not null" json:"command"`
-	Type        string     `gorm:"size:16;not null;default:shell" json:"type"` // shell / db_backup / site_backup / container_op / script
-	Payload     string     `gorm:"type:text" json:"payload"`                   // 类型参数 JSON（B4：{dbId|siteName|container|action|scriptId}）
-	NodeID      string     `gorm:"size:32;not null;default:''" json:"nodeId"`  // M55 目标节点（空=local；shell/script 类在目标节点执行）
-	Enabled     bool       `gorm:"not null;default:true" json:"enabled"`
-	TimeoutSecs int        `gorm:"not null;default:300" json:"timeoutSecs"`
-	LastRunAt   *time.Time `json:"lastRunAt"`
-	LastSuccess *bool      `json:"lastSuccess"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	UpdatedAt   time.Time  `json:"updatedAt"`
+	ID              uint       `gorm:"primaryKey" json:"id"`
+	Name            string     `gorm:"size:64;not null" json:"name"`
+	Cron            string     `gorm:"size:32;not null" json:"cron"`
+	Command         string     `gorm:"type:text;not null" json:"command"`
+	Type            string     `gorm:"size:16;not null;default:shell" json:"type"` // shell / db_backup / site_backup / container_op / script
+	Payload         string     `gorm:"type:text" json:"payload"`                   // 类型参数 JSON（B4：{dbId|siteName|container|action|scriptId}）
+	NodeID          string     `gorm:"size:32;not null;default:''" json:"nodeId"`  // M55 目标节点（空=local；shell/script 类在目标节点执行）
+	Enabled         bool       `gorm:"not null;default:true" json:"enabled"`
+	TimeoutSecs     int        `gorm:"not null;default:300" json:"timeoutSecs"`
+	ScheduleKind    string     `gorm:"size:8;not null;default:cron;index" json:"-"`
+	ScheduleZone    string     `gorm:"size:64" json:"-"`
+	RunAt           *time.Time `json:"-"`
+	IdleCPU         float64    `json:"-"`
+	IdleMemory      float64    `json:"-"`
+	IdleMinutes     int        `json:"-"`
+	IdleFiredAt     *time.Time `json:"-"`
+	ScheduleStatus  string     `gorm:"size:24;not null;default:''" json:"-"`
+	ScheduleVersion uint       `gorm:"not null;default:0" json:"-"`
+	OwnerID         uint       `gorm:"index;not null;default:0" json:"-"`
+	Shared          bool       `gorm:"not null;default:false" json:"-"`
+	DraftID         *string    `gorm:"uniqueIndex;size:64" json:"-"`
+	LastRunAt       *time.Time `json:"lastRunAt"`
+	LastSuccess     *bool      `json:"lastSuccess"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
 }
 
 // DatabaseInstance 数据库实例元数据（密码 AES-GCM 加密存储）。
@@ -535,13 +547,17 @@ type CronTaskLog struct {
 	ID         uint       `gorm:"primaryKey" json:"id"`
 	TaskID     uint       `gorm:"index;not null" json:"taskId"`
 	TaskName   string     `gorm:"size:64" json:"taskName"`
-	Trigger    string     `gorm:"size:8;not null" json:"trigger"` // cron / manual
+	Trigger    string     `gorm:"size:8;not null" json:"trigger"` // cron / manual / once / idle
 	StartAt    time.Time  `json:"startAt"`
 	EndAt      *time.Time `json:"endAt"`
 	DurationMs int64      `json:"durationMs"`
 	Success    bool       `json:"success"`
 	Output     string     `gorm:"type:text" json:"output"`
 	NodeID     string     `gorm:"size:32;not null;default:''" json:"nodeId"`
+	Status     string     `gorm:"size:16;not null;default:''" json:"-"`
+	Workflow   bool       `gorm:"not null;default:false" json:"-"`
+	ActorID    uint       `gorm:"not null;default:0" json:"-"`
+	Steps      string     `gorm:"type:text" json:"-"`
 }
 
 // ConfigRevision 受管配置版本快照（M23）：面板写盘前自动快照旧内容。

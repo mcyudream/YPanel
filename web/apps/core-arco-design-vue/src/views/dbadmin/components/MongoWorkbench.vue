@@ -14,6 +14,7 @@ const props = defineProps<{
   db: string
   collection: string
 }>()
+const emit = defineEmits<{ collectionsChange: [name: string] }>()
 
 const toast = useFaToast()
 const modal = useFaModal()
@@ -30,10 +31,12 @@ const page = ref<MongoDocPage>()
 const loading = ref(false)
 const error = ref('')
 const viewMode = ref<'list' | 'table'>('list')
+let docRequest = 0
 
 const skip = computed(() => page.value?.skip ?? 0)
 
-async function load() {
+async function load(offset = skip.value) {
+  const request = ++docRequest
   if (!props.collection || !props.db) {
     page.value = undefined
     return
@@ -47,32 +50,38 @@ async function load() {
     if (projectText.value.trim()) {
       JSON.parse(projectText.value)
     }
-    page.value = await apiDBA.mongoDocs(props.instanceId, {
-      db: props.db, collection: props.collection,
+    const result = await apiDBA.mongoDocs(props.instanceId, {
+      db: props.db,
+      collection: props.collection,
       filter: filterText.value || undefined,
       project: projectText.value || undefined,
-      sort: sortField.value || undefined, dir: sortDir.value,
-      skip: skip.value, limit: pageSize.value,
+      sort: sortField.value || undefined,
+      dir: sortDir.value,
+      skip: offset,
+      limit: pageSize.value,
     })
+    if (request === docRequest) {
+      page.value = result
+    }
   }
   catch (e: any) {
-    error.value = e?.message || i18n.global.t('dbadmin.common.queryFailed')
-    page.value = undefined
+    if (request === docRequest) {
+      error.value = e?.message || i18n.global.t('dbadmin.common.queryFailed')
+      page.value = undefined
+    }
   }
   finally {
-    loading.value = false
+    if (request === docRequest) {
+      loading.value = false
+    }
   }
 }
 
-function gotoPage(p: number) {
-  if (page.value) {
-    page.value.skip = (p - 1) * pageSize.value
-    load()
-  }
+function gotoPage(pageNumber: number) {
+  load((pageNumber - 1) * pageSize.value)
 }
 
 const curPageNo = computed(() => Math.floor((page.value?.skip ?? 0) / pageSize.value) + 1)
-const totalPages = computed(() => Math.max(1, Math.ceil((page.value?.total ?? 0) / pageSize.value)))
 
 watch(() => [props.instanceId, props.db, props.collection] as const, () => {
   page.value = undefined
@@ -299,7 +308,10 @@ async function runAggregate() {
   aggLoading.value = true
   try {
     aggResult.value = await apiDBA.mongoAggregate(props.instanceId, {
-      db: props.db, collection: props.collection, stages: valid, maxDocs: MAX_DOCS,
+      db: props.db,
+      collection: props.collection,
+      stages: valid,
+      maxDocs: MAX_DOCS,
     })
   }
   catch (e: any) {
@@ -313,6 +325,7 @@ async function runAggregate() {
 // ---- Compass JSON 导入 ----
 const importOpen = ref(false)
 const importFile = ref<File | null>(null)
+const importFileInput = useTemplateRef<HTMLInputElement>('importFileInput')
 const importing = ref(false)
 
 function openImport() {
@@ -380,8 +393,11 @@ async function submitIndex() {
   }
   try {
     await apiDBA.mongoIndexCreate(props.instanceId, {
-      db: props.db, collection: props.collection,
-      name: idxForm.value.name || undefined, keys, unique: idxForm.value.unique,
+      db: props.db,
+      collection: props.collection,
+      name: idxForm.value.name || undefined,
+      keys,
+      unique: idxForm.value.unique,
     })
     toast.success(i18n.global.t('dbadmin.common.indexCreated'))
     idxOpen.value = false
@@ -419,6 +435,7 @@ function keysText(idx: MongoIndex): string {
 const collOpen = ref(false)
 const collAction = ref<'create' | 'rename'>('create')
 const collName = ref('')
+const collSaving = ref(false)
 
 function openCollAction(action: 'create' | 'rename') {
   if (action === 'rename' && !props.collection) {
@@ -431,10 +448,11 @@ function openCollAction(action: 'create' | 'rename') {
 
 async function submitColl() {
   const name = collName.value.trim()
-  if (!name) {
+  if (!name || collSaving.value) {
     toast.warning(i18n.global.t('dbadmin.mongo.collNameRequired'))
     return
   }
+  collSaving.value = true
   try {
     if (collAction.value === 'create') {
       await apiDBA.mongoCollection(props.instanceId, { db: props.db, action: 'create', name })
@@ -445,9 +463,13 @@ async function submitColl() {
       toast.success(i18n.global.t('dbadmin.mongo.collRenamed'))
     }
     collOpen.value = false
+    emit('collectionsChange', name)
   }
   catch (e: any) {
     toast.error(i18n.global.t('dbadmin.common.operationFailed'), { description: e?.message })
+  }
+  finally {
+    collSaving.value = false
   }
 }
 
@@ -462,6 +484,7 @@ async function dropCollection() {
   try {
     await apiDBA.mongoCollection(props.instanceId, { db: props.db, action: 'drop', name: props.collection })
     toast.success(i18n.global.t('dbadmin.mongo.collDropped'))
+    emit('collectionsChange', '')
   }
   catch (e: any) {
     toast.error(i18n.global.t('dbadmin.common.deleteFailed'), { description: e?.message })
@@ -475,107 +498,88 @@ watch(tab, (t) => {
 })
 
 onBeforeUnmount(() => {
+  docRequest++
   docModel.value?.dispose()
 })
 </script>
 
 <template>
-  <div class="flex size-full min-h-0 flex-col gap-2">
-    <!-- Tab 行 + 集合操作 -->
-    <div class="flex items-center gap-1">
-      <button
-        v-for="t in [
-          { k: 'docs', label: `Documents${page ? ` ${page.total}` : ''}` },
-          { k: 'agg', label: 'Aggregations' },
-          { k: 'idx', label: 'Indexes' },
-        ]"
-        :key="t.k"
-        type="button"
-        class="rounded-md px-2.5 py-1 text-xs transition-colors"
-        :class="tab === t.k ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-accent/50'"
-        @click="tab = t.k as any"
-      >
-        {{ t.label }}
-      </button>
-      <span class="flex-1" />
-      <FaButton size="sm" variant="outline" @click="openCollAction('create')">{{ $t('dbadmin.mongo.createCollection') }}</FaButton>
-      <FaButton size="sm" variant="outline" :disabled="!collection" @click="openCollAction('rename')">{{ $t('dbadmin.mongo.rename') }}</FaButton>
-      <FaButton size="sm" variant="outline" status="danger" :disabled="!collection" @click="dropCollection">{{ $t('dbadmin.mongo.deleteCollection') }}</FaButton>
+  <div class="mongo-workbench flex flex-col gap-3 size-full min-h-0 min-w-0">
+    <div class="flex shrink-0 flex-wrap gap-2 items-center">
+      <div v-if="collection" class="max-w-full overflow-x-auto">
+        <FaTabs
+          v-model="tab" :list="[
+            { value: 'docs', label: $t('dbadmin.mongo.documents') },
+            { value: 'agg', label: $t('dbadmin.mongo.aggregations') },
+            { value: 'idx', label: $t('dbadmin.meta.indexes') },
+          ]" list-class="w-max"
+        />
+      </div>
+      <div class="ml-auto flex flex-wrap gap-2 items-center">
+        <FaButton size="sm" variant="outline" @click="openCollAction('create')">
+          <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.mongo.createCollection') }}
+        </FaButton>
+        <FaDropdown
+          v-if="collection" align="end" :items="[
+            [{ label: $t('dbadmin.mongo.rename'), handle: () => openCollAction('rename') }],
+            [{ label: $t('dbadmin.mongo.deleteCollection'), variant: 'destructive', handle: dropCollection }],
+          ]"
+        >
+          <FaButton size="icon-sm" variant="outline" :title="$t('common.more')" :aria-label="$t('common.more')">
+            <FaIcon name="i-lucide:ellipsis" />
+          </FaButton>
+        </FaDropdown>
+      </div>
     </div>
 
-    <div v-if="!collection" class="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+    <div v-if="!collection" class="text-sm text-muted-foreground flex flex-1 items-center justify-center">
       {{ $t('dbadmin.mongo.selectCollectionHint') }}
     </div>
 
     <!-- ============ Documents ============ -->
     <template v-else-if="tab === 'docs'">
-      <div class="flex flex-wrap items-center gap-1.5 text-xs">
-        <input
-          v-model="filterText"
-          class="w-56 rounded-md border border-input bg-background px-2 py-1 font-mono outline-none focus:ring-1 focus:ring-primary"
-          :placeholder="$t('dbadmin.mongo.filterPlaceholder')"
-          @keydown.enter="page && (page.skip = 0, load())"
-        >
-        <input
-          v-model="projectText"
-          class="w-40 rounded-md border border-input bg-background px-2 py-1 font-mono outline-none focus:ring-1 focus:ring-primary"
-          :placeholder="$t('dbadmin.mongo.projectPlaceholder')"
-          @keydown.enter="page && (page.skip = 0, load())"
-        >
-        <input
-          v-model="sortField"
-          class="w-24 rounded-md border border-input bg-background px-2 py-1 font-mono outline-none focus:ring-1 focus:ring-primary"
-          :placeholder="$t('dbadmin.mongo.sortField')"
-          @keydown.enter="page && (page.skip = 0, load())"
-        >
-        <button
-          type="button"
-          class="rounded border px-1.5 py-1 hover:bg-accent/50"
-          @click="sortDir = sortDir === 'asc' ? 'desc' : 'asc'"
-        >
-          {{ sortDir === 'asc' ? '↑' : '↓' }}
-        </button>
-        <YdSelect
-          v-model="pageSize"
-          :options="[
-            { label: $t('dbadmin.mongo.perPage', { n: 25 }), value: 25 },
-            { label: $t('dbadmin.mongo.perPage', { n: 50 }), value: 50 },
-            { label: $t('dbadmin.mongo.perPage', { n: 100 }), value: 100 },
-          ]"
-          @update:model-value="page && (page.skip = 0, load())"
-        />
-        <FaButton size="sm" :loading="loading" @click="page && (page.skip = 0, load())">{{ $t('dbadmin.mongo.query') }}</FaButton>
-        <span class="flex-1" />
-        <div class="flex items-center rounded-md border p-0.5">
-          <button
-            type="button"
-            class="rounded px-1.5 py-0.5 text-xs"
-            :class="viewMode === 'list' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground'"
-            :title="$t('dbadmin.mongo.listView')"
-            @click="viewMode = 'list'"
-          >☰</button>
-          <button
-            type="button"
-            class="rounded px-1.5 py-0.5 text-xs"
-            :class="viewMode === 'table' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground'"
-            :title="$t('dbadmin.mongo.tableView')"
-            @click="viewMode = 'table'"
-          >⊞</button>
+      <div class="p-2 border rounded-lg bg-muted/20 flex flex-wrap gap-2 items-center">
+        <FaInput v-model="filterText" class="flex-1 min-w-40" input-class="font-mono text-xs" :placeholder="$t('dbadmin.mongo.filterPlaceholder')" :aria-label="$t('dbadmin.mongo.filterPlaceholder')" @keydown.enter="load(0)" />
+        <FaInput v-model="projectText" class="flex-1 min-w-36" input-class="font-mono text-xs" :placeholder="$t('dbadmin.mongo.projectPlaceholder')" :aria-label="$t('dbadmin.mongo.projectPlaceholder')" @keydown.enter="load(0)" />
+        <FaInput v-model="sortField" class="w-24" input-class="font-mono text-xs" :placeholder="$t('dbadmin.mongo.sortField')" :aria-label="$t('dbadmin.mongo.sortField')" @keydown.enter="load(0)" />
+        <FaButton variant="outline" size="icon" :title="$t('dbadmin.mongo.sortDirection')" :aria-label="$t('dbadmin.mongo.sortDirection')" @click="sortDir = sortDir === 'asc' ? 'desc' : 'asc'">
+          <FaIcon :name="sortDir === 'asc' ? 'i-lucide:arrow-up' : 'i-lucide:arrow-down'" />
+        </FaButton>
+        <FaButton :loading="loading" @click="load(0)">
+          {{ $t('dbadmin.mongo.query') }}
+        </FaButton>
+      </div>
+      <div class="flex flex-wrap gap-2 items-center">
+        <div class="p-1 rounded-lg bg-muted/65 flex gap-1 items-center">
+          <FaButton :variant="viewMode === 'list' ? 'outline' : 'ghost'" size="icon-sm" :aria-pressed="viewMode === 'list'" :title="$t('dbadmin.mongo.listView')" :aria-label="$t('dbadmin.mongo.listView')" @click="viewMode = 'list'">
+            <FaIcon name="i-lucide:list" />
+          </FaButton>
+          <FaButton :variant="viewMode === 'table' ? 'outline' : 'ghost'" size="icon-sm" :aria-pressed="viewMode === 'table'" :title="$t('dbadmin.mongo.tableView')" :aria-label="$t('dbadmin.mongo.tableView')" @click="viewMode = 'table'">
+            <FaIcon name="i-lucide:table-2" />
+          </FaButton>
         </div>
-        <FaButton size="sm" @click="exportDocs">{{ $t('dbadmin.mongo.exportJson') }}</FaButton>
-        <FaButton size="sm" variant="outline" @click="openImport">{{ $t('dbadmin.mongo.importJson') }}</FaButton>
-        <FaButton size="sm" type="primary" @click="openEditor('insert')">{{ $t('dbadmin.mongo.insertDoc') }}</FaButton>
+        <div class="ml-auto flex flex-wrap gap-2 items-center">
+          <FaButton size="sm" variant="outline" @click="exportDocs">
+            {{ $t('dbadmin.mongo.exportJson') }}
+          </FaButton>
+          <FaButton size="sm" variant="outline" @click="openImport">
+            {{ $t('dbadmin.mongo.importJson') }}
+          </FaButton>
+          <FaButton size="sm" @click="openEditor('insert')">
+            <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.mongo.insertDoc') }}
+          </FaButton>
+        </div>
       </div>
 
-      <div v-if="error" class="shrink-0 rounded-md border border-red-300 bg-red-50 p-2 text-xs text-red-600 dark:bg-red-950/30">
+      <div v-if="error" class="text-xs text-red-600 p-2 border border-red-300 rounded-md bg-red-50 shrink-0 dark:bg-red-950/30">
         {{ error }}
       </div>
 
       <!-- 列表视图 -->
-      <div v-if="viewMode === 'list'" class="min-h-0 flex-1 space-y-2 overflow-auto">
-        <div v-for="(docStr, i) in page?.docs ?? []" :key="i" class="rounded-md border">
-          <div class="flex items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-            <span class="truncate font-mono" :title="$t('dbadmin.mongo.editFullHint')">{{ docId(docStr) }}</span>
+      <div v-if="viewMode === 'list'" class="flex-1 min-h-0 overflow-auto space-y-2">
+        <div v-for="(docStr, i) in page?.docs ?? []" :key="i" class="border rounded-md">
+          <div class="text-xs text-muted-foreground px-3 py-1.5 border-b bg-muted/40 flex gap-2 items-center">
+            <span class="font-mono truncate" :title="$t('dbadmin.mongo.editFullHint')">{{ docId(docStr) }}</span>
             <span class="flex-1" />
             <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.cloneHint')" @click="openEditor('clone', docStr)">
               <FaIcon name="i-lucide:copy" class="text-sm" />
@@ -587,109 +591,119 @@ onBeforeUnmount(() => {
               <FaIcon name="i-lucide:trash-2" class="text-sm" />
             </FaButton>
           </div>
-          <div class="max-h-64 overflow-auto p-3 font-mono text-xs leading-relaxed">
+          <div class="text-xs leading-relaxed font-mono p-3 max-h-64 overflow-auto">
             <JsonNode name="doc" :value="toDisplayDoc(docStr)" root :expand-level="3" />
           </div>
         </div>
-        <div v-if="!loading && !page?.docs.length" class="py-8 text-center text-sm text-muted-foreground">
+        <div v-if="!loading && !page?.docs.length" class="text-sm text-muted-foreground py-8 text-center">
           {{ $t('dbadmin.mongo.noDocs') }}
         </div>
       </div>
 
       <!-- 表格视图 -->
-      <div v-else class="min-h-0 flex-1 overflow-auto rounded-md border">
-        <table class="w-max text-xs">
-          <thead class="sticky top-0 z-10 bg-muted/80 text-left backdrop-blur">
+      <div v-else class="border rounded-md flex-1 min-h-0 overflow-auto">
+        <table class="text-xs w-max">
+          <thead class="text-left bg-muted/80 top-0 sticky z-10 backdrop-blur">
             <tr>
-              <th class="w-10 border-b px-2 py-1.5 text-muted-foreground">#</th>
-              <th v-for="c in tableCols" :key="c" class="whitespace-nowrap border-b px-2 py-1.5 font-mono">
+              <th class="text-muted-foreground px-2 py-1.5 border-b w-10">
+                #
+              </th>
+              <th v-for="c in tableCols" :key="c" class="font-mono px-2 py-1.5 border-b whitespace-nowrap">
                 {{ c }}
               </th>
-              <th class="w-20 border-b px-2 py-1.5 text-muted-foreground">{{ $t('common.operation') }}</th>
+              <th class="text-muted-foreground px-2 py-1.5 border-b w-20">
+                {{ $t('common.operation') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loading">
-              <td :colspan="tableCols.length + 2" class="px-3 py-6 text-center text-muted-foreground">{{ $t('common.loading') }}</td>
+              <td :colspan="tableCols.length + 2" class="text-muted-foreground px-3 py-6 text-center">
+                {{ $t('common.loading') }}
+              </td>
             </tr>
             <tr v-else-if="!page?.docs.length">
-              <td :colspan="tableCols.length + 2" class="px-3 py-6 text-center text-muted-foreground">{{ $t('dbadmin.mongo.noDocs') }}</td>
+              <td :colspan="tableCols.length + 2" class="text-muted-foreground px-3 py-6 text-center">
+                {{ $t('dbadmin.mongo.noDocs') }}
+              </td>
             </tr>
             <tr v-for="(docStr, i) in page?.docs ?? []" :key="i" class="group border-t hover:bg-accent/30">
-              <td class="px-2 py-1 tabular-nums text-muted-foreground">{{ skip + i + 1 }}</td>
-              <td v-for="c in tableCols" :key="c" class="max-w-56 truncate border-t px-2 py-1 font-mono" :title="c === '_id' ? docId(docStr) : ''">
+              <td class="text-muted-foreground px-2 py-1 tabular-nums">
+                {{ skip + i + 1 }}
+              </td>
+              <td v-for="c in tableCols" :key="c" class="font-mono px-2 py-1 border-t max-w-56 truncate" :title="c === '_id' ? docId(docStr) : ''">
                 {{ cellSummary(cellValue(docStr, c)) }}
               </td>
-              <td class="whitespace-nowrap border-t px-1 py-1">
-                <button type="button" class="rounded p-1 text-muted-foreground hover:text-primary" :title="$t('common.edit')" @click="openEditor('edit', docStr)">
+              <td class="px-1 py-1 border-t whitespace-nowrap">
+                <FaButton variant="ghost" size="icon-sm" :title="$t('common.edit')" @click="openEditor('edit', docStr)">
                   <FaIcon name="i-lucide:pencil" class="text-xs" />
-                </button>
-                <button type="button" class="rounded p-1 text-muted-foreground hover:text-primary" :title="$t('dbadmin.mongo.clone')" @click="openEditor('clone', docStr)">
+                </FaButton>
+                <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.clone')" @click="openEditor('clone', docStr)">
                   <FaIcon name="i-lucide:copy" class="text-xs" />
-                </button>
-                <button type="button" class="rounded p-1 text-muted-foreground hover:text-red-500" :title="$t('common.delete')" @click="delDoc(docStr)">
+                </FaButton>
+                <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :title="$t('common.delete')" @click="delDoc(docStr)">
                   <FaIcon name="i-lucide:trash-2" class="text-xs" />
-                </button>
+                </FaButton>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <!-- 分页 -->
-      <div class="flex items-center gap-2 text-xs text-muted-foreground">
-        <span v-if="page">{{ $t('dbadmin.mongo.pageInfo', { total: page.total, cur: curPageNo, pages: totalPages }) }}</span>
-        <button type="button" class="rounded border px-1.5 py-0.5 hover:bg-accent/50 disabled:opacity-40" :disabled="curPageNo <= 1" @click="gotoPage(curPageNo - 1)">{{ $t('dbadmin.prevPage') }}</button>
-        <button type="button" class="rounded border px-1.5 py-0.5 hover:bg-accent/50 disabled:opacity-40" :disabled="curPageNo >= totalPages" @click="gotoPage(curPageNo + 1)">{{ $t('dbadmin.nextPage') }}</button>
+      <div class="text-xs text-muted-foreground flex shrink-0 flex-wrap gap-2 items-center">
+        <span v-if="page">{{ $t('common.total', { n: page.total }) }}</span>
+        <YdSelect v-model="pageSize" :options="[25, 50, 100].map(value => ({ label: $t('dbadmin.mongo.perPage', { n: value }), value }))" @update:model-value="load(0)" />
+        <FaPagination v-if="page && page.total > pageSize" :page="curPageNo" :size="pageSize" :total="page.total" layout="pager" class="ml-auto max-w-full overflow-x-auto" @update:page="gotoPage" />
       </div>
     </template>
 
     <!-- ============ Aggregations ============ -->
     <template v-else-if="tab === 'agg'">
-      <div class="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+      <div class="mongo-aggregation flex-1 gap-3 grid min-h-0 min-w-0">
         <!-- 管道编辑（窄屏堆叠为顶部限高面板） -->
-        <div class="flex w-[420px] shrink-0 flex-col gap-2 overflow-auto rounded-md border p-2 max-lg:h-56 max-lg:w-full">
-          <div class="flex items-center text-xs text-muted-foreground">
+        <div class="mongo-pipeline p-2 border rounded-lg min-w-0 overflow-auto space-y-2">
+          <div class="text-xs text-muted-foreground flex items-center">
             {{ $t('dbadmin.mongo.pipelineHint', { n: MAX_DOCS }) }}
           </div>
-          <div v-for="(_, i) in stages" :key="i" class="rounded-md border p-1.5">
-            <div class="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
-              <span class="rounded bg-muted px-1.5 py-0.5 font-mono">stage {{ i + 1 }}</span>
+          <div v-for="(_, i) in stages" :key="i" class="p-1.5 border rounded-md">
+            <div class="text-xs text-muted-foreground mb-1 flex gap-1 items-center">
+              <span class="font-mono px-1.5 py-0.5 rounded bg-muted">stage {{ i + 1 }}</span>
               <span class="flex-1" />
-              <button type="button" class="rounded p-0.5 hover:text-red-500" :title="$t('dbadmin.mongo.deleteStage')" @click="removeStage(i)">
+              <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :title="$t('dbadmin.mongo.deleteStage')" @click="removeStage(i)">
                 <YdMorphIcon name="trash" :size="12" />
-              </button>
+              </FaButton>
             </div>
-            <textarea
-              v-model="stages[i]"
-              class="h-20 w-full resize-y rounded border border-input bg-background p-2 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+            <FaTextarea
+              v-model="stages[i]" rows="3" class="w-full" input-class="font-mono text-xs"
               spellcheck="false"
-              placeholder='{ "$match": { "age": { "$gt": 18 } } }'
+              placeholder="{ &quot;$match&quot;: { &quot;age&quot;: { &quot;$gt&quot;: 18 } } }"
             />
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex gap-2 items-center">
             <FaButton size="sm" variant="outline" @click="addStage">
               <YdMorphIcon name="plus" :size="12" /> {{ $t('dbadmin.mongo.addStage') }}
             </FaButton>
-            <FaButton size="sm" type="primary" :loading="aggLoading" :disabled="!collection" @click="runAggregate">{{ $t('dbadmin.mongo.runPipeline') }}</FaButton>
+            <FaButton size="sm" :loading="aggLoading" :disabled="!collection" @click="runAggregate">
+              {{ $t('dbadmin.mongo.runPipeline') }}
+            </FaButton>
           </div>
         </div>
 
         <!-- 结果 -->
-        <div class="flex min-h-0 flex-1 flex-col gap-2">
-          <div v-if="aggError" class="shrink-0 rounded-md border border-red-300 bg-red-50 p-2 text-xs text-red-600 dark:bg-red-950/30">
+        <div class="flex flex-1 flex-col gap-2 min-h-0">
+          <div v-if="aggError" class="text-xs text-red-600 p-2 border border-red-300 rounded-md bg-red-50 shrink-0 dark:bg-red-950/30">
             {{ aggError }}
           </div>
-          <div v-if="aggResult" class="shrink-0 text-xs text-muted-foreground">
+          <div v-if="aggResult" class="text-xs text-muted-foreground shrink-0">
             {{ $t('dbadmin.mongo.resultCount', { n: aggResult.total }) }}
           </div>
-          <div class="min-h-0 flex-1 space-y-2 overflow-auto">
-            <div v-for="(docStr, i) in aggResult?.docs ?? []" :key="i" class="rounded-md border p-2 font-mono text-xs leading-relaxed">
+          <div class="flex-1 min-h-0 overflow-auto space-y-2">
+            <div v-for="(docStr, i) in aggResult?.docs ?? []" :key="i" class="text-xs leading-relaxed font-mono p-2 border rounded-md">
               <div class="max-h-48 overflow-auto">
                 <JsonNode name="doc" :value="toDisplayDoc(docStr)" root :expand-level="2" />
               </div>
             </div>
-            <div v-if="!aggLoading && !aggResult" class="flex size-full items-center justify-center text-sm text-muted-foreground">
+            <div v-if="!aggLoading && !aggResult" class="text-sm text-muted-foreground flex size-full items-center justify-center">
               {{ $t('dbadmin.mongo.aggPlaceholder') }}
             </div>
           </div>
@@ -699,133 +713,194 @@ onBeforeUnmount(() => {
 
     <!-- ============ Indexes ============ -->
     <template v-else>
-      <div class="flex items-center gap-2">
-        <FaButton size="sm" type="primary" @click="idxOpen = true">{{ $t('dbadmin.mongo.createIndex') }}</FaButton>
-        <FaButton size="sm" variant="outline" :loading="idxLoading" @click="loadIndexes">{{ $t('common.refresh') }}</FaButton>
+      <div class="flex gap-2 items-center">
+        <FaButton size="sm" @click="idxOpen = true">
+          {{ $t('dbadmin.mongo.createIndex') }}
+        </FaButton>
+        <FaButton size="sm" variant="outline" :loading="idxLoading" @click="loadIndexes">
+          {{ $t('common.refresh') }}
+        </FaButton>
       </div>
-      <div class="min-h-0 flex-1 overflow-auto rounded-md border">
-        <table class="w-full text-xs">
-          <thead class="bg-muted/50 text-left text-muted-foreground">
+      <div class="border rounded-md flex-1 min-h-0 overflow-auto">
+        <table class="text-xs w-full">
+          <thead class="text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-3 py-2">{{ $t('dbadmin.mongo.colNameDef') }}</th>
-              <th class="px-3 py-2">{{ $t('dbadmin.common.uniqueLabel') }}</th>
-              <th class="px-3 py-2 text-right">{{ $t('common.size') }}</th>
-              <th class="px-3 py-2 text-right">{{ $t('dbadmin.mongo.colAccessCount') }}</th>
-              <th class="px-3 py-2">{{ $t('dbadmin.mongo.colLastAccess') }}</th>
-              <th class="w-14 px-3 py-2" />
+              <th class="px-3 py-2">
+                {{ $t('dbadmin.mongo.colNameDef') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('dbadmin.common.uniqueLabel') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('common.size') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('dbadmin.mongo.colAccessCount') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('dbadmin.mongo.colLastAccess') }}
+              </th>
+              <th class="px-3 py-2 w-14" />
             </tr>
           </thead>
           <tbody>
             <tr v-for="idx in indexes" :key="idx.name" class="border-t hover:bg-accent/30">
               <td class="px-3 py-1.5">
-                <div class="font-mono">{{ idx.name }}</div>
-                <div class="font-mono text-muted-foreground">{{ keysText(idx) }}</div>
+                <div class="font-mono">
+                  {{ idx.name }}
+                </div>
+                <div class="text-muted-foreground font-mono">
+                  {{ keysText(idx) }}
+                </div>
               </td>
               <td class="px-3 py-1.5">
-                <span v-if="idx.unique" class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-600">UNIQUE</span>
-                <span v-else-if="idx.name === '_id_'" class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{{ $t('dbadmin.mongo.system') }}</span>
+                <span v-if="idx.unique" class="text-[10px] text-emerald-600 px-1.5 py-0.5 rounded bg-emerald-500/15">UNIQUE</span>
+                <span v-else-if="idx.name === '_id_'" class="text-[10px] text-muted-foreground px-1.5 py-0.5 rounded bg-muted">{{ $t('dbadmin.mongo.system') }}</span>
               </td>
-              <td class="px-3 py-1.5 text-right tabular-nums">{{ idx.sizeMb > 0 ? `${idx.sizeMb.toFixed(2)} MB` : '—' }}</td>
-              <td class="px-3 py-1.5 text-right tabular-nums">{{ idx.accesses }}</td>
-              <td class="px-3 py-1.5 font-mono text-muted-foreground">{{ idx.accessedAt || '—' }}</td>
+              <td class="px-3 py-1.5 text-right tabular-nums">
+                {{ idx.sizeMb > 0 ? `${idx.sizeMb.toFixed(2)} MB` : '—' }}
+              </td>
+              <td class="px-3 py-1.5 text-right tabular-nums">
+                {{ idx.accesses }}
+              </td>
+              <td class="text-muted-foreground font-mono px-3 py-1.5">
+                {{ idx.accessedAt || '—' }}
+              </td>
               <td class="px-3 py-1.5 text-center">
-                <button
-                  v-if="idx.name !== '_id_'"
-                  type="button"
-                  class="rounded p-1 text-muted-foreground hover:text-red-500"
+                <FaButton
+                  v-if="idx.name !== '_id_'" variant="ghost" size="icon-sm" class="text-destructive!"
                   :title="$t('dbadmin.common.indexDeleteTitle')"
                   @click="dropIndex(idx.name)"
                 >
                   <YdMorphIcon name="trash" :size="13" />
-                </button>
+                </FaButton>
               </td>
             </tr>
             <tr v-if="!indexes.length && !idxLoading">
-              <td colspan="6" class="px-3 py-6 text-center text-muted-foreground">{{ $t('dbadmin.common.noIndexes') }}</td>
+              <td colspan="6" class="text-muted-foreground px-3 py-6 text-center">
+                {{ $t('dbadmin.common.noIndexes') }}
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
 
       <!-- 创建索引弹窗 -->
-      <FaModal v-model="idxOpen" :destroy-on-close="true" :title="$t('dbadmin.mongo.createIndex')" :width="480">
-        <div class="space-y-3 p-1 text-sm">
-          <div class="flex items-center gap-2">
-            <label class="w-24 text-right text-xs">{{ $t('dbadmin.common.indexName') }}</label>
-            <input
+      <FaModal v-model="idxOpen" :destroy-on-close="true" :title="$t('dbadmin.mongo.createIndex')" class="max-w-lg!">
+        <div class="text-sm p-1 space-y-3">
+          <div class="flex gap-2 items-center">
+            <label class="text-xs text-right w-24">{{ $t('dbadmin.common.indexName') }}</label>
+            <FaInput
               v-model="idxForm.name"
-              class="flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+              class="flex-1 min-w-0" input-class="font-mono text-xs" :aria-label="$t('dbadmin.common.indexName')"
               :placeholder="$t('dbadmin.common.autoGenerate')"
-            >
+            />
           </div>
-          <div class="flex items-center gap-2">
-            <label class="w-24 text-right text-xs">{{ $t('dbadmin.mongo.keysLabel') }}</label>
-            <input
+          <div class="flex gap-2 items-center">
+            <label class="text-xs text-right w-24">{{ $t('dbadmin.mongo.keysLabel') }}</label>
+            <FaInput
               v-model="idxForm.keysText"
-              class="flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+              class="flex-1 min-w-0" input-class="font-mono text-xs" :aria-label="$t('dbadmin.mongo.keysLabel')"
               placeholder="name: 1, age: -1"
-            >
+            />
           </div>
-          <div class="flex items-center gap-2">
-            <label class="w-24 text-right text-xs">{{ $t('dbadmin.common.uniqueIndex') }}</label>
+          <div class="flex gap-2 items-center">
+            <label class="text-xs text-right w-24">{{ $t('dbadmin.common.uniqueIndex') }}</label>
             <FaSwitch v-model="idxForm.unique" />
           </div>
         </div>
         <template #footer>
-          <FaButton size="sm" @click="idxOpen = false">{{ $t('common.cancel') }}</FaButton>
-          <FaButton type="primary" size="sm" @click="submitIndex">{{ $t('common.create') }}</FaButton>
+          <FaButton size="sm" variant="outline" @click="idxOpen = false">
+            {{ $t('common.cancel') }}
+          </FaButton>
+          <FaButton size="sm" @click="submitIndex">
+            {{ $t('common.create') }}
+          </FaButton>
         </template>
       </FaModal>
     </template>
 
     <!-- Compass JSON 导入弹窗 -->
-    <FaModal v-model="importOpen" :title="$t('dbadmin.mongo.importTitle')" :width="520">
-      <div class="space-y-3 p-1 text-sm">
+    <FaModal v-model="importOpen" :title="$t('dbadmin.mongo.importTitle')" class="max-w-xl!">
+      <div class="text-sm p-1 space-y-3">
         <div class="text-xs text-muted-foreground">
-          {{ $t('dbadmin.mongo.targetLabel') }}<span class="font-mono text-foreground">{{ db }}.{{ collection }}</span> {{ $t('dbadmin.mongo.importHint') }}
+          {{ $t('dbadmin.mongo.targetLabel') }}<span class="text-foreground font-mono">{{ db }}.{{ collection }}</span> {{ $t('dbadmin.mongo.importHint') }}
         </div>
-        <input
-          type="file"
-          accept=".json,.jsonl,.ndjson"
-          class="w-full rounded border border-input bg-background px-2 py-1.5 text-xs"
-          @change="(e: any) => { importFile = e.target.files?.[0] ?? null }"
-        >
-        <p class="text-xs text-muted-foreground">{{ $t('dbadmin.mongo.importFileHint') }}</p>
+        <input ref="importFileInput" type="file" accept=".json,.jsonl,.ndjson" class="hidden" @change="importFile = ($event.target as HTMLInputElement).files?.[0] ?? null">
+        <div class="flex flex-wrap gap-2 items-center">
+          <FaButton size="sm" variant="outline" @click="importFileInput?.click()">
+            {{ $t('dbadmin.import.upload') }}
+          </FaButton>
+          <span v-if="importFile" class="text-xs text-muted-foreground break-all">{{ importFile.name }}</span>
+        </div>
+        <p class="text-xs text-muted-foreground">
+          {{ $t('dbadmin.mongo.importFileHint') }}
+        </p>
       </div>
       <template #footer>
-        <FaButton size="sm" @click="importOpen = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton type="primary" size="sm" :loading="importing" @click="submitImport">{{ $t('dbadmin.mongo.importSubmit') }}</FaButton>
+        <FaButton size="sm" variant="outline" @click="importOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton size="sm" :loading="importing" @click="submitImport">
+          {{ $t('dbadmin.mongo.importSubmit') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- 文档编辑弹窗 -->
-    <FaModal v-model="editorOpen" :destroy-on-close="true" :title="editorMode === 'insert' ? $t('dbadmin.mongo.insertDoc') : editorMode === 'clone' ? $t('dbadmin.mongo.cloneDoc') : $t('dbadmin.mongo.editDoc')" :width="640">
-      <div class="h-80 overflow-hidden rounded-md border">
+    <FaModal v-model="editorOpen" :destroy-on-close="true" :title="editorMode === 'insert' ? $t('dbadmin.mongo.insertDoc') : editorMode === 'clone' ? $t('dbadmin.mongo.cloneDoc') : $t('dbadmin.mongo.editDoc')" class="max-w-2xl!">
+      <div class="border rounded-lg h-[min(20rem,50dvh)] overflow-hidden">
         <YdCodeEditor v-if="docModel" :model="docModel" :minimap="false" />
       </div>
-      <p class="mt-2 text-xs text-muted-foreground">
+      <p class="text-xs text-muted-foreground mt-2">
         {{ $t('dbadmin.mongo.docEditorHint') }}
       </p>
       <template #footer>
-        <FaButton size="sm" @click="editorOpen = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton type="primary" size="sm" @click="submitDoc">{{ $t('common.save') }}</FaButton>
+        <FaButton size="sm" variant="outline" @click="editorOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton size="sm" @click="submitDoc">
+          {{ $t('common.save') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- 集合创建/重命名弹窗 -->
-    <FaModal v-model="collOpen" :destroy-on-close="true" :title="collAction === 'create' ? $t('dbadmin.mongo.createCollectionTitle') : $t('dbadmin.mongo.renameCollectionTitle')" :width="420">
-      <div class="flex items-center gap-2 p-1">
-        <label class="w-20 text-right text-xs">{{ $t('dbadmin.mongo.collName') }}</label>
-        <input
+    <FaModal v-model="collOpen" :destroy-on-close="true" :title="collAction === 'create' ? $t('dbadmin.mongo.createCollectionTitle') : $t('dbadmin.mongo.renameCollectionTitle')" class="max-w-md!">
+      <div class="p-1 flex gap-2 items-center">
+        <label class="text-xs text-right w-20">{{ $t('dbadmin.mongo.collName') }}</label>
+        <FaInput
           v-model="collName"
-          class="flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+          class="flex-1 min-w-0" input-class="font-mono text-xs" :aria-label="$t('dbadmin.mongo.collName')"
           @keydown.enter="submitColl"
-        >
+        />
       </div>
       <template #footer>
-        <FaButton size="sm" @click="collOpen = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton type="primary" size="sm" @click="submitColl">{{ $t('dbadmin.mongo.ok') }}</FaButton>
+        <FaButton size="sm" variant="outline" @click="collOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton size="sm" :loading="collSaving" @click="submitColl">
+          {{ $t('dbadmin.mongo.ok') }}
+        </FaButton>
       </template>
     </FaModal>
   </div>
 </template>
+
+<style scoped>
+.mongo-workbench {
+  container-type: inline-size;
+}
+
+.mongo-aggregation {
+  grid-template-rows: minmax(8rem, 12rem) minmax(10rem, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 39rem) {
+  .mongo-aggregation {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(15rem, 42%) minmax(0, 1fr);
+  }
+}
+</style>

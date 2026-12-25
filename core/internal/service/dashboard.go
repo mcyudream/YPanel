@@ -37,9 +37,9 @@ func (s *DashboardService) Get(ctx context.Context) (*dto.Dashboard, error) {
 	}
 
 	// ---- DB 计数（单库小表，逐个快查；失败记日志不拖垮整页）----
-	out.Sites = s.count(&model.Site{})
-	out.Databases = s.count(&model.DatabaseInstance{})
-	out.CronTasks = s.count(&model.CronTask{})
+	out.Sites = dashboardCount(s.db.Model(&model.Site{}))
+	out.Databases = dashboardCount(s.db.Model(&model.DatabaseInstance{}))
+	out.CronTasks = dashboardCount(s.db.Model(&model.CronTask{}).Where("type <> ?", workflowTask))
 	s.certCounts(out)
 	s.expiringCerts(out)
 
@@ -132,11 +132,11 @@ func (s *DashboardService) Get(ctx context.Context) (*dto.Dashboard, error) {
 	return out, nil
 }
 
-// count 单表计数（错误记日志返回 0）。
-func (s *DashboardService) count(model any) int {
+// dashboardCount 单表计数（错误记日志返回 0）。
+func dashboardCount(query *gorm.DB) int {
 	var n int64
-	if err := s.db.Model(model).Count(&n).Error; err != nil {
-		slog.Warn("dashboard: count failed", "model", fmt.Sprintf("%T", model), "err", err)
+	if err := query.Count(&n).Error; err != nil {
+		slog.Warn("dashboard: count failed", "model", fmt.Sprintf("%T", query.Statement.Model), "err", err)
 		return 0
 	}
 	return int(n)

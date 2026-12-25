@@ -48,7 +48,7 @@ function handleCollaspe() {
       </slot>
     </div>
     <div
-      :class="cn('group/pagemain relative h-[calc-size(auto,size)] bg-inherit p-4 rounded-lg transition-height max-md:p-0 max-md:rounded-none', {
+      :class="cn('yp-page-main-content group/pagemain relative h-[calc-size(auto,size)] min-h-0 flex flex-1 flex-col bg-inherit p-4 rounded-lg transition-height max-md:p-0 max-md:rounded-none', {
         'border-t': !!slots.title || title,
         'overflow-hidden': collaspe,
         'mask-b-from-12': isCollaspe,

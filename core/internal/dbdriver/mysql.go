@@ -3,7 +3,11 @@ package dbdriver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net"
+	"strconv"
+	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -16,20 +20,29 @@ type mysqlDriver struct {
 
 func newMySQL(host string, port int, user, password string) (Driver, error) {
 	cfg := mysql.Config{
-		User:   user,
-		Passwd: password,
-		Net:    "tcp",
-		Addr:   fmt.Sprintf("%s:%d", host, port),
+		User:                 user,
+		Passwd:               password,
+		Net:                  "tcp",
+		Addr:                 net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)),
+		AllowNativePasswords: true, // 保持驱动默认值，兼容由服务器选择的认证插件。
 	}
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {
-		return nil, errs.Wrapc(errs.CodeFileOpFailed, err.Error())
+		return nil, errs.New(errs.CodeBadRequest, "error.badRequest", "MySQL 连接参数无效")
 	}
 	return &mysqlDriver{db: db}, nil
 }
 
 func (d *mysqlDriver) Ping(ctx context.Context) error {
-	return d.db.PingContext(ctx)
+	err := d.db.PingContext(ctx)
+	if errors.Is(err, mysql.ErrNativePassword) {
+		return fmt.Errorf("客户端拒绝 MySQL 原生密码认证: %w", err)
+	}
+	var serverErr *mysql.MySQLError
+	if errors.As(err, &serverErr) && serverErr.Number == 1524 {
+		return fmt.Errorf("MySQL 服务器未加载该账号的认证插件（1524），请检查服务器版本和账号配置")
+	}
+	return err
 }
 
 func (d *mysqlDriver) ListDatabases(ctx context.Context) ([]DatabaseInfo, error) {

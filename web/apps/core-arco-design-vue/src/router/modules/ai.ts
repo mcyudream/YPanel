@@ -7,7 +7,7 @@ function Layout() {
 // 智能域（M23）：八个功能区做成「单子页模块」（子页 menu:false → fa Menu 渲染为叶子项，
 // 次侧栏直接平铺叶子、无分组头行，与容器域形态一致）。
 
-function singleModule(path: string, name: string, title: string, icon: string, component: () => Promise<any>) {
+function singleModule(path: string, name: string, title: string, icon: string, component: () => Promise<any>, permission = 'ai:use') {
   return {
     path,
     component: Layout,
@@ -15,7 +15,7 @@ function singleModule(path: string, name: string, title: string, icon: string, c
     meta: {
       title,
       icon,
-      auth: ['ai:use'],
+      auth: [permission],
     },
     children: [
       {
@@ -40,6 +40,7 @@ export const AiMemory = singleModule('/ai/memory', 'aiMemory', 'menu.aiMemory', 
 export const AiTools = singleModule('/ai/tools', 'aiTools', 'menu.aiTools', 'i-lucide:wrench', () => import('@/views/ai/tools.vue'))
 export const AiSkills = singleModule('/ai/skills', 'aiSkills', 'menu.aiSkills', 'i-lucide:puzzle', () => import('@/views/ai/skills.vue'))
 export const AiMcp = singleModule('/ai/mcp', 'aiMcp', 'menu.aiMcp', 'i-lucide:plug-zap', () => import('@/views/ai/mcp.vue'))
+export const AiWorkflows = singleModule('/ai/workflows', 'aiWorkflows', 'menu.aiWorkflows', 'i-lucide:workflow', () => import('@/views/ai/workflows.vue'), 'workflow:read')
 
 // /ai → /ai/chat 兼容重定向
 export const AiRoot: RouteRecordRaw = {

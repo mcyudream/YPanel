@@ -16,7 +16,7 @@ export default {
   typeScript: 'Script Reference',
   // Page
   title: 'Scheduled Tasks',
-  description: 'Run shell commands on a cron schedule (executed on servers via a controlled channel), with manual triggers and execution records',
+  description: 'Configure recurring, one-time and idle tasks, and review their triggers and run history.',
   newTask: 'New Task',
   allRecords: 'All Execution Records',
   task: 'Task',
@@ -93,7 +93,7 @@ export default {
   runTriggered: 'Execution triggered',
   runFailed: 'Trigger failed',
   execFailed: 'Execution failed',
-  requireNameCron: 'Please fill in: name / cron expression',
+  requireNameCron: 'Enter a name and the trigger settings',
   requireCommand: 'Please fill in: command',
   requireDbId: 'Please fill in the database instance ID',
   requireSiteName: 'Please fill in the site name',

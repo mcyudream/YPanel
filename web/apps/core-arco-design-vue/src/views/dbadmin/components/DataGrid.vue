@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // 通用数据网格：查询结果（只读）/ 表浏览（可编辑：单元格改写、行删除、行插入、CSV 导出）。
+import type { ComponentPublicInstance } from 'vue'
 import { i18n } from '@/locales'
 
 const props = defineProps<{
@@ -14,13 +15,13 @@ const props = defineProps<{
   editable?: boolean
   pkColumns?: string[]
   columnMeta?: { name: string, dataType: string, nullable: boolean }[]
+  saveRows?: (changes: { pk: Record<string, unknown>, values: Record<string, unknown> }[]) => Promise<boolean[]>
+  insertRow?: (values: Record<string, unknown>) => Promise<boolean>
 }>()
 
 const emit = defineEmits<{
   page: [offset: number]
-  cellSave: [pk: Record<string, unknown>, values: Record<string, unknown>]
   rowDelete: [pk: Record<string, unknown>]
-  rowInsert: [values: Record<string, unknown>]
   sort: [col: string]
 }>()
 
@@ -65,14 +66,7 @@ function startResize(e: MouseEvent, idx: number) {
 }
 
 // ---- 脏单元格（批量保存） ----
-const dirty = ref<Record<number, Record<string, unknown>>>({}) // rowIndex → col → value
-
-function markDirty(ri: number, col: string, value: unknown) {
-  if (!dirty.value[ri]) {
-    dirty.value[ri] = {}
-  }
-  dirty.value[ri][col] = value
-}
+const dirty = ref(new Map<string, { pk: Record<string, unknown>, values: Record<string, unknown> }>())
 
 function pkOf(ri: number): Record<string, unknown> | null {
   if (!props.pkColumns?.length) {
@@ -81,30 +75,51 @@ function pkOf(ri: number): Record<string, unknown> | null {
   const pk: Record<string, unknown> = {}
   for (const c of props.pkColumns) {
     const ci = props.columns.indexOf(c)
-    if (ci < 0) {
+    const value = props.rows[ri]?.[ci]
+    if (ci < 0 || value === undefined || value === null) {
       return null
     }
-    pk[c] = props.rows[ri]?.[ci]
+    pk[c] = value
   }
   return pk
 }
 
-const dirtyCount = computed(() => Object.keys(dirty.value).length)
+const rowIdentity = computed(() => props.rows.map((_, index) => {
+  const pk = pkOf(index)
+  return pk ? { pk, key: JSON.stringify(pk) } : null
+}))
+const dirtyValues = computed(() => rowIdentity.value.map(row => row ? dirty.value.get(row.key)?.values : undefined))
+const dirtyCount = computed(() => dirty.value.size)
+const saving = ref(false)
+
+function markDirty(ri: number, col: string, value: unknown) {
+  const row = rowIdentity.value[ri]
+  if (row) {
+    dirty.value.set(row.key, { pk: row.pk, values: { ...dirty.value.get(row.key)?.values, [col]: value } })
+  }
+}
 
 async function saveDirty() {
-  for (const [riStr, values] of Object.entries(dirty.value)) {
-    const pk = pkOf(Number(riStr))
-    if (!pk) {
-      toast.error(i18n.global.t('dbadmin.grid.rowMissingPk', { n: Number(riStr) + 1 }))
-      continue
-    }
-    emit('cellSave', pk, values)
+  if (saving.value || !props.saveRows) {
+    return
   }
-  dirty.value = {}
+  const entries = [...dirty.value.entries()]
+  saving.value = true
+  try {
+    const saved = await props.saveRows(entries.map(([, change]) => change))
+    for (const [index, [key]] of entries.entries()) {
+      if (saved[index]) {
+        dirty.value.delete(key)
+      }
+    }
+  }
+  finally {
+    saving.value = false
+  }
 }
 
 function discardDirty() {
-  dirty.value = {}
+  dirty.value.clear()
 }
 
 // ---- 行删除 ----
@@ -119,6 +134,7 @@ async function delRow(ri: number) {
     content: i18n.global.t('dbadmin.grid.deleteRowConfirm', { n: ri + 1, pk: (props.pkColumns ?? []).map(c => `${c}=${display(pk[c])}`).join(', ') }),
   })
   if (ok) {
+    dirty.value.delete(JSON.stringify(pk))
     emit('rowDelete', pk)
   }
 }
@@ -126,13 +142,17 @@ async function delRow(ri: number) {
 // ---- 行插入 ----
 const insertOpen = ref(false)
 const insertValues = ref<Record<string, string>>({})
+const inserting = ref(false)
 
 function openInsert() {
   insertValues.value = Object.fromEntries(props.columns.map(c => [c, '']))
   insertOpen.value = true
 }
 
-function submitInsert() {
+async function submitInsert() {
+  if (inserting.value || !props.insertRow) {
+    return
+  }
   const values: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(insertValues.value)) {
     if (v !== '') {
@@ -143,8 +163,15 @@ function submitInsert() {
     toast.warning(i18n.global.t('dbadmin.grid.fillOneColumn'))
     return
   }
-  emit('rowInsert', values)
-  insertOpen.value = false
+  inserting.value = true
+  try {
+    if (await props.insertRow(values)) {
+      insertOpen.value = false
+    }
+  }
+  finally {
+    inserting.value = false
+  }
 }
 
 // 值类型推断：数字/布尔/JSON 对象，其余字符串
@@ -200,7 +227,6 @@ const page = computed(() => {
   return {
     cur: Math.floor(off / lim) + 1,
     pages: Math.max(1, Math.ceil(props.total / lim)),
-    off,
     lim,
   }
 })
@@ -215,10 +241,10 @@ function gotoPage(p: number) {
 const editing = ref<{ ri: number, ci: number, text: string } | null>(null)
 
 function beginCell(ri: number, ci: number) {
-  if (!props.editable || !props.pkColumns?.length) {
+  if (!props.editable || saving.value || !rowIdentity.value[ri]) {
     return
   }
-  const original = props.rows[ri]?.[ci]
+  const original = cellValue(ri, ci)
   editing.value = { ri, ci, text: isNull(original) ? '' : display(original) }
 }
 
@@ -228,7 +254,7 @@ function commitCell() {
     return
   }
   const col = props.columns[ed.ci]
-  const original = props.rows[ed.ri]?.[ed.ci]
+  const original = cellValue(ed.ri, ed.ci)
   const newText = ed.text
   // 与原值相同（或均为空）则不标记
   if (isNull(original) ? newText === '' : display(original) === newText) {
@@ -238,6 +264,20 @@ function commitCell() {
   markDirty(ed.ri, col, newText === '' ? null : coerce(col, newText))
   editing.value = null
 }
+
+function cellValue(ri: number, ci: number) {
+  const value = dirtyValues.value[ri]?.[props.columns[ci]]
+  return value === undefined ? props.rows[ri]?.[ci] : value
+}
+
+function focusCellInput(el: ComponentPublicInstance | Element | null) {
+  const input = (el as { ref?: HTMLInputElement } | null)?.ref
+  input?.focus()
+}
+
+watch(() => props.rows, () => {
+  editing.value = null
+})
 
 function onCellKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter') {
@@ -251,28 +291,30 @@ function onCellKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="flex size-full min-h-0 flex-col">
-    <div class="min-h-0 flex-1 overflow-auto rounded-md border">
-      <table class="w-max text-xs">
-        <thead class="sticky top-0 z-10 bg-muted/80 text-left backdrop-blur">
+  <div class="flex flex-col size-full min-h-0 min-w-0">
+    <div class="border rounded-lg flex-1 min-h-0 overflow-auto" :aria-busy="loading">
+      <table class="text-xs w-max">
+        <thead class="text-left bg-muted/80 top-0 sticky z-10 backdrop-blur">
           <tr>
-            <th v-if="editable" class="w-8 border-b px-2 py-1.5" />
+            <th v-if="editable" class="px-2 py-1.5 border-b w-8" />
             <th
               v-for="(c, ci) in columns"
               :key="c"
-              class="relative cursor-pointer whitespace-nowrap border-b px-2 py-1.5 font-mono hover:text-primary"
+              class="font-mono px-2 py-1.5 border-b whitespace-nowrap relative"
               :style="{ width: `${colWidths[ci] ?? 160}px`, minWidth: `${colWidths[ci] ?? 160}px` }"
               :title="$t('dbadmin.grid.sortBy', { col: c })"
-              @click="emit('sort', c)"
             >
-              {{ c }}
+              <FaButton v-if="editable" variant="ghost" size="sm" class="text-xs font-mono px-1 max-w-full" :aria-label="$t('dbadmin.grid.sortBy', { col: c })" @click="emit('sort', c)">
+                <span class="truncate">{{ c }}</span><FaIcon name="i-lucide:arrow-up-down" class="text-muted-foreground shrink-0" />
+              </FaButton>
+              <span v-else>{{ c }}</span>
               <span
                 v-if="pkColumns?.includes(c)"
-                class="ml-1 rounded bg-amber-500/20 px-1 text-[9px] text-amber-600"
+                class="text-[9px] text-amber-600 ml-1 px-1 rounded bg-amber-500/20"
                 :title="$t('dbadmin.grid.pk')"
               >PK</span>
               <span
-                class="absolute right-0 top-0 h-full w-1 cursor-col-resize hover:bg-primary/40"
+                class="h-full w-1 cursor-col-resize right-0 top-0 absolute hover:bg-primary/40"
                 @click.stop
                 @mousedown.stop="startResize($event, ci)"
               />
@@ -281,40 +323,49 @@ function onCellKeydown(e: KeyboardEvent) {
         </thead>
         <tbody>
           <tr v-if="loading">
-            <td :colspan="columns.length + 1" class="px-3 py-6 text-center text-muted-foreground">{{ $t('common.loading') }}</td>
+            <td :colspan="columns.length + 1" class="text-muted-foreground px-3 py-6 text-center">
+              {{ $t('common.loading') }}
+            </td>
           </tr>
           <tr v-else-if="!rows.length">
-            <td :colspan="columns.length + 1" class="px-3 py-6 text-center text-muted-foreground">{{ $t('dbadmin.grid.noData') }}</td>
+            <td :colspan="columns.length + 1" class="text-muted-foreground px-3 py-6 text-center">
+              {{ $t('dbadmin.grid.noData') }}
+            </td>
           </tr>
-          <tr v-for="(row, ri) in rows" :key="ri" class="group border-t hover:bg-accent/30">
-            <td v-if="editable" class="border-t px-1 text-center">
-              <button
-                type="button"
-                class="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-red-500 group-hover:opacity-100"
+          <tr v-for="(row, ri) in loading ? [] : rows" :key="ri" class="border-t hover:bg-accent/30">
+            <td v-if="editable" class="px-1 text-center border-t">
+              <FaButton
+                variant="ghost" size="icon-sm"
+                class="text-muted-foreground hover:text-destructive!"
+                :disabled="saving || !rowIdentity[ri]" :aria-label="$t('dbadmin.common.deleteRow')"
                 :title="$t('dbadmin.common.deleteRow')"
                 @click="delRow(ri)"
               >
                 <YdMorphIcon name="trash" :size="13" />
-              </button>
+              </FaButton>
             </td>
-            <td v-for="(cell, ci) in row" :key="ci" class="border-t px-2 py-1 align-top">
-              <div v-if="dirty[ri]?.[columns[ci]] !== undefined" class="rounded bg-amber-500/15 px-1 py-0.5">
-                {{ display(dirty[ri][columns[ci]]) }}
-              </div>
-              <input
-                v-else-if="editing && editing.ri === ri && editing.ci === ci"
+            <td v-for="(cell, ci) in row" :key="ci" class="px-2 py-1 align-top border-t">
+              <FaInput
+                v-if="editing && editing.ri === ri && editing.ci === ci"
+                :ref="focusCellInput"
                 v-model="editing.text"
-                :ref="(el: any) => el?.focus?.()"
-                class="w-full rounded border border-primary bg-background px-1 py-0.5 font-mono text-xs outline-none"
+                class="h-8 w-full" input-class="font-mono text-xs" :aria-label="columns[ci]"
                 @keydown="onCellKeydown"
                 @blur="commitCell"
+              />
+              <FaButton
+                v-else-if="editable && rowIdentity[ri]" variant="ghost" size="sm"
+                class="text-xs font-mono font-normal px-1 h-8 max-w-72 justify-start"
+                :class="{ 'bg-amber-500/15': dirtyValues[ri]?.[columns[ci]] !== undefined, 'text-muted-foreground italic': isNull(cellValue(ri, ci)) }"
+                :title="display(cellValue(ri, ci))" @click="beginCell(ri, ci)"
               >
+                <span class="truncate">{{ display(cellValue(ri, ci)) }}</span>
+              </FaButton>
               <span
                 v-else
-                class="block max-w-72 truncate font-mono"
+                class="font-mono max-w-72 block truncate"
                 :class="{ 'text-muted-foreground/60 italic': isNull(cell) }"
                 :title="display(cell)"
-                @dblclick="beginCell(ri, ci)"
               >{{ display(cell) }}</span>
             </td>
           </tr>
@@ -323,56 +374,52 @@ function onCellKeydown(e: KeyboardEvent) {
     </div>
 
     <!-- 底部工具条 -->
-    <div class="flex flex-wrap items-center gap-2 pt-2 text-xs text-muted-foreground">
+    <div class="text-xs text-muted-foreground pt-2 flex flex-wrap gap-2 items-center">
       <span v-if="total !== undefined">{{ $t('dbadmin.grid.totalRows', { n: total }) }}</span>
       <span v-else>{{ $t('dbadmin.grid.rowsCount', { n: rows.length }) }}</span>
       <span v-if="elapsed">{{ $t('dbadmin.grid.elapsed', { t: elapsed }) }}</span>
-      <template v-if="page">
-        <span class="ml-2">{{ $t('dbadmin.grid.pageInfo', { cur: page.cur, pages: page.pages }) }}</span>
-        <button
-          type="button"
-          class="rounded border px-1.5 py-0.5 hover:bg-accent/50 disabled:opacity-40"
-          :disabled="page.cur <= 1"
-          @click="gotoPage(page.cur - 1)"
-        >{{ $t('dbadmin.prevPage') }}</button>
-        <button
-          type="button"
-          class="rounded border px-1.5 py-0.5 hover:bg-accent/50 disabled:opacity-40"
-          :disabled="page.cur >= page.pages"
-          @click="gotoPage(page.cur + 1)"
-        >{{ $t('dbadmin.nextPage') }}</button>
-      </template>
+      <FaPagination v-if="page && page.pages > 1" :page="page.cur" :size="page.lim" :total="total ?? 0" layout="pager" class="max-w-full overflow-x-auto" @update:page="gotoPage" />
       <span class="flex-1" />
       <span v-if="dirtyCount" class="text-amber-600">{{ $t('dbadmin.grid.pendingRows', { n: dirtyCount }) }}</span>
-      <button v-if="dirtyCount" type="button" class="rounded border px-2 py-0.5 hover:bg-accent/50" @click="discardDirty">{{ $t('dbadmin.grid.discard') }}</button>
-      <button v-if="dirtyCount" type="button" class="rounded bg-primary px-2 py-0.5 text-primary-foreground" @click="saveDirty">{{ $t('dbadmin.common.saveChanges') }}</button>
-      <button v-if="editable" type="button" class="flex items-center gap-1 rounded border px-2 py-0.5 hover:bg-accent/50" @click="openInsert">
+      <FaButton v-if="dirtyCount" size="sm" variant="outline" :disabled="saving" @click="discardDirty">
+        {{ $t('dbadmin.grid.discard') }}
+      </FaButton>
+      <FaButton v-if="dirtyCount" size="sm" :loading="saving" @click="saveDirty">
+        {{ $t('dbadmin.common.saveChanges') }}
+      </FaButton>
+      <FaButton v-if="editable" size="sm" variant="outline" :disabled="loading || saving || !columns.length" @click="openInsert">
         <YdMorphIcon name="plus" :size="12" /> {{ $t('dbadmin.grid.insertRow') }}
-      </button>
-      <button type="button" class="flex items-center gap-1 rounded border px-2 py-0.5 hover:bg-accent/50" @click="exportCsv">
+      </FaButton>
+      <FaButton size="sm" variant="outline" :disabled="loading || !columns.length" @click="exportCsv">
         <YdMorphIcon name="download" :size="12" /> {{ $t('dbadmin.grid.exportCsv') }}
-      </button>
+      </FaButton>
     </div>
 
     <!-- 插入行弹窗 -->
     <FaModal v-model="insertOpen" :destroy-on-close="true" :title="$t('dbadmin.grid.insertRow')" class="max-w-xl!">
-      <div class="max-h-[60vh] space-y-2 overflow-auto p-1">
-        <div v-for="c in columns" :key="c" class="flex items-center gap-2">
-          <label class="w-40 shrink-0 truncate text-right font-mono text-xs" :title="c">
+      <div class="p-1 max-h-[60vh] overflow-auto space-y-2">
+        <div v-for="c in columns" :key="c" class="flex gap-2 items-center">
+          <label class="text-xs font-mono text-right shrink-0 w-40 truncate" :title="c">
             {{ c }}
             <span v-if="pkColumns?.includes(c)" class="text-amber-600">*</span>
           </label>
-          <input
+          <FaInput
             v-model="insertValues[c]"
-            class="flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+            class="flex-1 min-w-0" input-class="font-mono text-xs" :aria-label="c"
             :placeholder="columnMeta?.find(m => m.name === c)?.dataType ?? ''"
-          >
+          />
         </div>
-        <p class="pt-1 text-xs text-muted-foreground">{{ $t('dbadmin.grid.insertHint') }}</p>
+        <p class="text-xs text-muted-foreground pt-1">
+          {{ $t('dbadmin.grid.insertHint') }}
+        </p>
       </div>
       <template #footer>
-        <FaButton size="sm" @click="insertOpen = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton type="primary" size="sm" @click="submitInsert">{{ $t('dbadmin.grid.insert') }}</FaButton>
+        <FaButton variant="outline" size="sm" @click="insertOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton size="sm" :loading="inserting" @click="submitInsert">
+          {{ $t('dbadmin.grid.insert') }}
+        </FaButton>
       </template>
     </FaModal>
   </div>

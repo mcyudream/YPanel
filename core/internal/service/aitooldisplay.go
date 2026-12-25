@@ -110,6 +110,10 @@ func aiToolView(name, masked string) any {
 		return nil
 	}
 	obj, _ := data.(map[string]any)
+	if name == "draft_workflow" && obj["workflowDraft"] != nil && len(masked) <= 24<<10 {
+		// The editor needs exact arguments even when the generic preview is truncated.
+		return obj
+	}
 	items, _ := obj["items"].([]any)
 	if len(items) > 0 {
 		// Avoid letting labels, command lines or issue logs displace measurements.

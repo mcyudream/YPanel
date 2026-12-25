@@ -622,6 +622,7 @@ const (
 	aiModRuntime    = "runtimes"
 	aiModNetSec     = "firewall_net"
 	aiModTasks      = "tasks"
+	aiModWorkflows  = "workflows"
 	aiModStore      = "store"
 	aiModSrcBuild   = "srcbuild"
 	aiModDiag       = "diagnostics"
@@ -654,7 +655,8 @@ var aiModuleRegistry = []aiModule{
 	{aiModSites, "网站证书", "站点列表/访问日志/创建/配置编辑/启停/删除，证书列表/续签/删除"},
 	{aiModRuntime, "运行环境", "PHP 等运行时列表/详情、启停重启、删除"},
 	{aiModNetSec, "网络安全", "防火墙规则、NAT 转发、Hosts 记录、内网 DNS 记录的查询与增删"},
-	{aiModTasks, "计划任务", "计划任务列表/新建/立即执行/删除，任务中心状态与日志查询（应用安装/源码构建等异步任务跟踪）"},
+	{aiModTasks, "计划任务", "周期、一次性定时和闲时任务的列表、保存、立即执行和删除，任务中心状态与日志查询"},
+	{aiModWorkflows, "全局工作流", "从对话生成可编辑的工作流草稿，查看工作流及逐步执行记录"},
 	{aiModStore, "应用商店", "按需求检索应用（如博客/图床/网盘/数据库）、查看应用详情与安装参数、一键安装/卸载、查看已装应用与升级状态"},
 	{aiModSrcBuild, "源码构建", "从 git 仓库预检语言栈与构建参数，创建源码构建部署任务（自动生成 compose 并构建跑通）"},
 	{aiModDiag, "诊断排查", "端口监听检查、HTTP 探测、DNS 解析验证、systemd 服务日志(journalctl)、从 URL 下载文件到服务器"},
@@ -693,7 +695,9 @@ func sceneAIModules(path string) []string {
 		return []string{aiModRuntime}
 	case strings.HasPrefix(path, "/database"):
 		return []string{aiModDB}
-	case strings.HasPrefix(path, "/tools"):
+	case strings.HasPrefix(path, "/ai/workflows"):
+		return []string{aiModWorkflows}
+	case strings.HasPrefix(path, "/tools") || strings.HasPrefix(path, "/cron"):
 		return []string{aiModTasks}
 	case strings.HasPrefix(path, "/manage") || strings.HasPrefix(path, "/monitor"):
 		return []string{aiModMonitor, aiModNetSec}
@@ -1065,6 +1069,7 @@ func (s *AIService) aiToolsAll(ctx context.Context) []aiToolDef {
 	defs = append(defs, s.aiToolsRuntimes(ctx)...)
 	defs = append(defs, s.aiToolsNetSec(ctx)...)
 	defs = append(defs, s.aiToolsTasks(ctx)...)
+	defs = append(defs, s.aiToolsWorkflows()...)
 	defs = append(defs, s.aiToolsStore(ctx)...)
 	defs = append(defs, s.aiToolsSrcBuild(ctx)...)
 	defs = append(defs, s.aiToolsDiag(ctx)...)

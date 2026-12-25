@@ -94,6 +94,13 @@
 - **规避/解决（2026-10-12 已实现）**：`resolveProject` 目录白名单未命中时，**从项目容器的 `com.docker.compose.project.config_files` label 反查真实编排文件**（compose v2 起容器记录实际 -f 清单，多文件逗号分隔、首个为主文件；逐个 os.Stat 取第一个存在且非目录的）。142 E2E：`docker compose -p ext-e2e -f /tmp/xx.yaml --project-directory /opt/ext-e2e up -d` 精确复刻（working_dir=空目录、真实文件在 /tmp），修复前 topology 1002、修复后 topology/config 均正常返回 /tmp 文件。**局限**：文件被彻底删除（label 路径也不存在）时反查同样失败，只能引导重新纳管/重装。**复刻手法**：v2 默认 working_dir 跟 -f 文件走，直接 `-f 别处` 复刻不出用户场景，必须加 `--project-directory <空目录>`。
 - **来源**：2026-10-12，用户生产子节点应用详情报错（方案 A：label 反查，agent/internal/compose/compose.go resolveProject + compose_test.go 两用例）。
 
+### Compose 应用列表可在 Docker daemon 侧按项目标签筛选
+
+- **现象**　查看容器应用时，agent 从 Docker 收到的清单包含节点上的普通容器。普通容器越多，每次查询要传输、解析的数据越多。
+- **根因**　旧路径使用 `ContainerList(All: true)` 获取每个容器的摘要，转换端口等字段后才在 Compose 管理器内检查项目标签。
+- **规避/解决**　项目列表用 `com.docker.compose.project` 标签的存在性筛选，配置反查和单服务操作在同一标签上匹配具体项目名。保留 `All: true` 以包含已停止的容器。Docker 对匹配容器仍返回标准摘要，agent 只从中提取名称、镜像、状态和标签。
+- **来源**　2026-12-24，`agent/internal/dockerx/dockerx.go`、`agent/internal/compose/compose.go`。回环 Docker API 模拟 1,000 个容器，其中 40 个带 Compose 标签。查询返回相同的 20 个项目，Docker 响应体从 401,751 字节降为 21,651 字节。
+
 ### nginx 只在启动/重载时解析 proxy_pass/fastcgi_pass 静态主机名：老容器「带病存活」，一 recreate 就 crash loop
 
 - **现象**：142 的 ypanel-nginx 容器因模板变更被 compose up recreate 后陷入 crash loop（restarts 持续上涨），日志 `nginx: [emerg] host not found in upstream "php-app-adminer-test" in app-adminer-test.conf:10`；但改造前该容器已稳定运行数周。同时段面板创建站点报 `Container ... is restarting, wait until the container is running`（3004）。

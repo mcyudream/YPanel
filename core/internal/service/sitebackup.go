@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"regexp"
 	"time"
 
 	"github.com/ypanel/core/internal/agentclient"
@@ -16,6 +17,12 @@ import (
 type SiteBackupService struct {
 	nodes   *NodeService
 	storage *StorageService // 可选：备份产物远程上传（M34）
+}
+
+var siteBackupName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}$`)
+
+func validSiteBackupName(name string) bool {
+	return siteBackupName.MatchString(name)
 }
 
 // SetStorage 注入远程存储服务。
@@ -33,7 +40,7 @@ func (s *SiteBackupService) BackupDir() string {
 
 // Backup 打包站点目录（/var/www/sites/<name>）为 tar.gz，返回文件信息；opts 可选远程上传。
 func (s *SiteBackupService) Backup(ctx context.Context, siteName string, opts ...BackupUploadOpts) (map[string]any, error) {
-	if siteName == "" || backupDirEscape(siteName) != siteName {
+	if !validSiteBackupName(siteName) {
 		return nil, errs.Wrap(errs.ErrBadRequest, "站点名不合法")
 	}
 	ac, err := s.nodesClient()
@@ -49,7 +56,7 @@ func (s *SiteBackupService) Backup(ctx context.Context, siteName string, opts ..
 	if err != nil {
 		return nil, err
 	}
-	if out.ExitCode != 0 {
+	if out.TimedOut || out.ExitCode != 0 {
 		return nil, errs.Wrapc(errs.CodeFileOpFailed, "站点备份失败: "+firstLine(out.Output))
 	}
 	res := map[string]any{"file": target, "site": siteName, "at": time.Now().Format(time.RFC3339)}

@@ -65,6 +65,9 @@ var Perms = []Perm{
 
 	{Key: "cron:read", Group: "cron"},
 	{Key: "cron:write", Group: "cron"},
+	{Key: "workflow:read", Group: "ai"},
+	{Key: "workflow:write", Group: "ai"},
+	{Key: "workflow:share", Group: "ai"},
 	{Key: "script:read", Group: "script"},
 	{Key: "script:write", Group: "script"},
 	{Key: "ai:use", Group: "ai"},
@@ -186,6 +189,7 @@ var operatorPerms = append(append([]string{}, viewerPerms...),
 	"compose:write", "docker:write", "docker:terminal", "store:write",
 	"file:write", "file:share", "cron:write", "script:write",
 	"terminal:access", "webgw:use", "ai:use",
+	"workflow:read", "workflow:write",
 	"monitor:write", "alert:write", "log:write",
 )
 
@@ -213,7 +217,7 @@ type Caller struct {
 func (c Caller) Assigned() bool { return c.DataScope == "assigned" }
 
 // aiNodeSkipModules 无节点语义的模块（面板自身数据），不做节点范围校验。
-var aiNodeSkipModules = map[string]bool{"panel_ai": true, "meta": true, "mcp": true}
+var aiNodeSkipModules = map[string]bool{"panel_ai": true, "meta": true, "mcp": true, "workflows": true, "tasks": true}
 
 // WithCaller 将调用者授权上下文挂入 ctx（AI 对话 / MCP 请求链路）。
 func WithCaller(ctx context.Context, c Caller) context.Context {
@@ -248,6 +252,7 @@ var aiModulePerm = map[string][2]string{
 	"runtimes":          {"runtime:read", "runtime:write"},
 	"firewall_net":      {"tool:firewall", "tool:firewall"},
 	"tasks":             {"cron:read", "cron:write"},
+	"workflows":         {"workflow:read", "workflow:write"},
 	"store":             {"store:read", "store:write"},
 	"srcbuild":          {"compose:read", "compose:write"},
 	"diagnostics":       {"monitor:read", "monitor:read"},

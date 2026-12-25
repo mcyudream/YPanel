@@ -11,6 +11,7 @@ const routes: RouteRecordRaw = {
   meta: {
     title: 'menu.cron',
     icon: 'yd:calendar-clock',
+    auth: ['cron:read'],
   },
   children: [
     {

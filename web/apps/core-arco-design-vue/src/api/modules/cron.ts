@@ -1,3 +1,4 @@
+import type { ScheduleSpec } from './workflow'
 import api from '../index'
 
 export interface CronTask {
@@ -12,7 +13,10 @@ export interface CronTask {
   lastRunAt?: string | null
   lastSuccess?: boolean | null
   createdAt: string
-	  nodeId?: string
+  nodeId?: string
+  schedule?: ScheduleSpec
+  scheduleStatus?: string
+  nextRunAt?: string
 }
 
 export interface CronTaskLog {
@@ -25,6 +29,20 @@ export interface CronTaskLog {
   durationMs: number
   success: boolean
   output: string
+  status?: string
+  nodeId?: string
+}
+
+interface CronTaskInput {
+  name: string
+  cron?: string
+  command: string
+  timeoutSecs?: number
+  type?: string
+  payload?: string
+  nodeId?: string
+  schedule?: ScheduleSpec
+  enabled?: boolean
 }
 
 export interface PageResp<T> {
@@ -34,18 +52,18 @@ export interface PageResp<T> {
 
 export default {
   list: async (page = 1, pageSize = 50) => {
-    const res = await api.get(`api/v1/cron/tasks?page=${page}&pageSize=${pageSize}`)
+    const res = await api.get(`api/v1/cron/tasks?page=${page}&pageSize=${pageSize}`, { silent: true })
     return res.data as PageResp<CronTask>
   },
-  create: (data: { name: string, cron: string, command: string, timeoutSecs?: number, type?: string, payload?: string, nodeId?: string }) =>
+  create: (data: CronTaskInput) =>
     api.post('api/v1/cron/tasks', data),
-  update: (id: number, data: { name?: string, cron?: string, command?: string, timeoutSecs?: number, enabled?: boolean }) =>
+  update: (id: number, data: Partial<CronTaskInput>) =>
     api.put(`api/v1/cron/tasks/${id}`, data),
   remove: (id: number) => api.delete(`api/v1/cron/tasks/${id}`),
   run: (id: number) => api.post(`api/v1/cron/tasks/${id}/run`),
   logs: async (taskId?: number, page = 1, pageSize = 20) => {
     const q = `?page=${page}&pageSize=${pageSize}${taskId ? `&taskId=${taskId}` : ''}`
-    const res = await api.get(`api/v1/cron/logs${q}`)
+    const res = await api.get(`api/v1/cron/logs${q}`, { silent: true })
     return res.data as PageResp<CronTaskLog>
   },
 }

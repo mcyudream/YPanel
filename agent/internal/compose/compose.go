@@ -37,9 +37,9 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// DockerLister 容器列表依赖（dockerx.Manager 满足；用于外部项目识别与服务状态聚合）。
+// DockerLister Compose 容器列表依赖（dockerx.Manager 满足）。
 type DockerLister interface {
-	List(ctx context.Context) ([]dto.ContainerItem, error)
+	ListCompose(ctx context.Context, project string) ([]dto.ContainerItem, error)
 }
 
 // Manager compose 管理器。
@@ -97,7 +97,7 @@ func (m *Manager) configFileFromLabels(ctx context.Context, name string) (string
 	if m.docker == nil {
 		return "", false
 	}
-	containers, err := m.docker.List(ctx)
+	containers, err := m.docker.ListCompose(ctx, name)
 	if err != nil {
 		return "", false
 	}
@@ -180,7 +180,7 @@ func (m *Manager) serviceActionArgs(ctx context.Context, project, dir string) ([
 	}
 	var files []string
 	if m.docker != nil {
-		containers, err := m.docker.List(ctx)
+		containers, err := m.docker.ListCompose(ctx, project)
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +253,7 @@ func (m *Manager) List(ctx context.Context) ([]dto.ComposeProject, error) {
 	}
 	groups := map[string]*agg{}
 
-	if containers, err := m.docker.List(ctx); err == nil {
+	if containers, err := m.docker.ListCompose(ctx, ""); err == nil {
 		for _, c := range containers {
 			name := c.Labels[composeProjectLabel]
 			if name == "" {

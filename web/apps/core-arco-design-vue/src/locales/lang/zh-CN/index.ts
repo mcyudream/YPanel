@@ -1,6 +1,7 @@
 import ai from './ai'
 import aiAssistant from './aiAssistant'
 import alert from './alert'
+import automation from './automation'
 import certs from './certs'
 // zh-CN 语言包聚合：按域拆分，新增词条先查 common，再入对应域文件
 import common from './common'
@@ -47,6 +48,7 @@ export default {
   system,
   env,
   cron,
+  automation,
   alert,
   files,
   nodes,

@@ -25,9 +25,14 @@ func NewNotificationService(db *gorm.DB) *NotificationService {
 
 // Push 写入通知（供各服务调用；err 静默——通知失败不影响主流程）并广播 SSE。
 func (s *NotificationService) Push(level, title, content string) {
+	_ = s.Send(level, title, content)
+}
+
+// Send 写入通知并返回存储错误，供需要确认执行结果的调用方使用。
+func (s *NotificationService) Send(level, title, content string) error {
 	row := &model.Notification{Level: level, Title: title, Content: content}
 	if err := s.db.Create(row).Error; err != nil {
-		return
+		return err
 	}
 	// B7：通知事件 WS 推送（保留兼容）
 	wsbus.Default.Publish("notification", level, title, map[string]any{"content": content})
@@ -35,6 +40,7 @@ func (s *NotificationService) Push(level, title, content string) {
 		"type": "notification", "id": row.ID, "level": level, "title": title,
 		"content": content, "createdAt": row.CreatedAt,
 	})
+	return nil
 }
 
 // Subscribe 注册 SSE 订阅者（buffered channel，慢消费者丢帧不阻塞广播）。

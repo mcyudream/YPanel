@@ -58,7 +58,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:page': [page: number]
   'update:size': [size: number]
-  sort: [key: string]
+  'sort': [key: string]
 }>()
 
 const t = (k: string, v?: Record<string, any>) => i18n.global.t(k, v ?? {})
@@ -164,17 +164,17 @@ const hasPager = computed(() => props.page !== undefined && props.size !== undef
 </script>
 
 <template>
-  <div class="flex w-full flex-col gap-2">
-    <div class="relative overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+  <div class="yd-data-table flex flex-1 flex-col gap-2 min-h-0 w-full">
+    <div class="flex-1 min-h-0 relative overflow-auto">
+      <table class="text-sm w-full">
+        <thead class="text-xs text-muted-foreground text-left bg-muted/50">
           <tr class="border-b border-border">
             <th
               v-for="col in orderedColumns"
               :key="col.key"
+              class="px-3 py-2 select-none whitespace-nowrap"
               :style="stickyStyle(col)"
               :class="[
-                'px-3 py-2 select-none whitespace-nowrap',
                 alignCls(col.align),
                 hiddenCls(col.hidden),
                 col.fixed ? 'sticky z-10 bg-muted' : '',
@@ -203,30 +203,36 @@ const hasPager = computed(() => props.page !== undefined && props.size !== undef
               <td
                 v-for="col in orderedColumns"
                 :key="col.key"
+                class="px-3 py-2 align-middle"
                 :style="stickyStyle(col)"
                 :class="[
-                  'px-3 py-2 align-middle',
                   alignCls(col.align),
                   hiddenCls(col.hidden),
                   col.fixed ? 'sticky z-10 bg-background' : '',
                 ]"
               >
-                <slot :name="`cell-${col.key}`" :item="item">{{ cellText(item, col.key) }}</slot>
+                <slot :name="`cell-${col.key}`" :item="item">
+                  {{ cellText(item, col.key) }}
+                </slot>
               </td>
             </tr>
           </template>
           <tr v-else-if="!loading">
-            <td :colspan="orderedColumns.length" class="px-3 py-10 text-center text-sm text-muted-foreground">
-              <slot name="empty">{{ emptyText || t('common.noData') }}</slot>
+            <td :colspan="orderedColumns.length" class="text-sm text-muted-foreground px-3 py-10 text-center">
+              <slot name="empty">
+                {{ emptyText || t('common.noData') }}
+              </slot>
             </td>
           </tr>
         </tbody>
       </table>
-      <div v-if="loading" class="py-6 text-center text-sm text-muted-foreground">{{ t('common.loading') }}</div>
+      <div v-if="loading" class="text-sm text-muted-foreground py-6 text-center">
+        {{ t('common.loading') }}
+      </div>
     </div>
 
-    <div v-if="hasPager" class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-3 text-xs text-muted-foreground">
+    <div v-if="hasPager" class="flex flex-shrink-0 flex-wrap gap-2 items-center justify-between">
+      <div class="text-xs text-muted-foreground flex gap-3 items-center">
         <!-- 总数由 FaPagination 自带显示，此处只放页脚左侧扩展（如批量操作） -->
         <slot name="footerLeft" />
       </div>

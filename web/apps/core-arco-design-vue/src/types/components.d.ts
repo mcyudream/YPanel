@@ -87,10 +87,13 @@ declare module 'vue' {
     YdOwnerDialog: typeof import('./../components/YdOwnerDialog/index.vue')['default']
     YdQuickDock: typeof import('./../components/YdQuickDock/index.vue')['default']
     YdRevisionHistory: typeof import('./../components/YdRevisionHistory/index.vue')['default']
+    YdScheduleFields: typeof import('./../components/YdScheduleFields/index.vue')['default']
     YdSelect: typeof import('./../components/YdSelect/index.vue')['default']
+    YdTableToolbar: typeof import('./../components/YdTableToolbar/index.vue')['default']
     YdTerminal: typeof import('./../components/YdTerminal/index.vue')['default']
     YdTopology: typeof import('./../components/YdTopology/index.vue')['default']
     YdWebBrowser: typeof import('./../components/YdWebBrowser/index.vue')['default']
+    YdWorkflowEditor: typeof import('./../components/YdWorkflowEditor/index.vue')['default']
   }
 }
 
@@ -171,8 +174,11 @@ declare global {
   const YdOwnerDialog: typeof import('./../components/YdOwnerDialog/index.vue')['default']
   const YdQuickDock: typeof import('./../components/YdQuickDock/index.vue')['default']
   const YdRevisionHistory: typeof import('./../components/YdRevisionHistory/index.vue')['default']
+  const YdScheduleFields: typeof import('./../components/YdScheduleFields/index.vue')['default']
   const YdSelect: typeof import('./../components/YdSelect/index.vue')['default']
+  const YdTableToolbar: typeof import('./../components/YdTableToolbar/index.vue')['default']
   const YdTerminal: typeof import('./../components/YdTerminal/index.vue')['default']
   const YdTopology: typeof import('./../components/YdTopology/index.vue')['default']
   const YdWebBrowser: typeof import('./../components/YdWebBrowser/index.vue')['default']
+  const YdWorkflowEditor: typeof import('./../components/YdWorkflowEditor/index.vue')['default']
 }

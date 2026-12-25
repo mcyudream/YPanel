@@ -11,13 +11,8 @@ const props = defineProps<{
   table: string
 }>()
 
-const emit = defineEmits<{
-  columnsLoaded: [cols: DbColumnInfo[], pk: string[]]
-}>()
-
 const tab = ref<'columns' | 'indexes' | 'ddl'>('columns')
 const columns = ref<DbColumnInfo[]>([])
-const pk = ref<string[]>([])
 const indexes = ref<DbIndexInfo[]>([])
 const ddl = ref('')
 const loading = ref(false)
@@ -30,8 +25,6 @@ async function load() {
   try {
     if (tab.value === 'columns') {
       columns.value = await apiDBA.columns(props.instanceId, props.db, props.table, props.schema || undefined)
-      pk.value = await apiDBA.primaryKey(props.instanceId, props.db, props.table, props.schema || undefined)
-      emit('columnsLoaded', columns.value, pk.value)
     }
     else if (tab.value === 'indexes') {
       indexes.value = await apiDBA.indexes(props.instanceId, props.db, props.table, props.schema || undefined)
@@ -69,8 +62,12 @@ async function submitIndex() {
   }
   try {
     await apiDBA.indexCreate(props.instanceId, {
-      db: props.db, table: props.table, schema: props.schema || undefined,
-      name: idxForm.value.name || undefined, columns: cols, unique: idxForm.value.unique,
+      db: props.db,
+      table: props.table,
+      schema: props.schema || undefined,
+      name: idxForm.value.name || undefined,
+      columns: cols,
+      unique: idxForm.value.unique,
     })
     toast.success(i18n.global.t('dbadmin.common.indexCreated'))
     idxOpen.value = false
@@ -102,131 +99,156 @@ async function dropIndex(name: string) {
 </script>
 
 <template>
-  <div class="flex size-full min-h-0 flex-col">
-    <div class="mb-2 flex items-center gap-1">
-      <button
-        v-for="t in [
-          { k: 'columns', label: table ? $t('dbadmin.meta.columnsTable', { table }) : $t('dbadmin.meta.columnsLabel') },
-          { k: 'indexes', label: $t('dbadmin.meta.indexes') },
-          { k: 'ddl', label: 'DDL' },
+  <div class="flex flex-col size-full min-h-0">
+    <div class="mb-2 flex flex-wrap gap-2 items-center">
+      <FaTabs
+        v-model="tab" :list="[
+          { value: 'columns', label: $t('dbadmin.meta.columnsLabel') },
+          { value: 'indexes', label: $t('dbadmin.meta.indexes') },
+          { value: 'ddl', label: 'DDL' },
         ]"
-        :key="t.k"
-        type="button"
-        class="rounded-md px-2.5 py-1 text-xs transition-colors"
-        :class="tab === t.k ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-accent/50'"
-        @click="tab = t.k as any"
-      >
-        {{ t.label }}
-      </button>
+      />
       <span class="flex-1" />
-      <button
-        v-if="tab === 'indexes'"
-        type="button"
-        class="flex items-center gap-1 rounded border px-2 py-0.5 text-xs hover:bg-accent/50"
-        @click="openIndexCreate"
-      >
+      <FaButton v-if="tab === 'indexes'" variant="outline" size="sm" @click="openIndexCreate">
         <YdMorphIcon name="plus" :size="12" /> {{ $t('dbadmin.meta.createIndex') }}
-      </button>
+      </FaButton>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-auto rounded-md border">
-      <div v-if="loading" class="p-3 text-xs text-muted-foreground">{{ $t('common.loading') }}</div>
+    <div class="border rounded-md flex-1 min-h-0 overflow-auto">
+      <div v-if="loading" class="text-xs text-muted-foreground p-3">
+        {{ $t('common.loading') }}
+      </div>
 
       <!-- 字段 -->
-      <table v-else-if="tab === 'columns'" class="w-full text-xs">
-        <thead class="bg-muted/60 text-left">
+      <table v-else-if="tab === 'columns'" class="text-xs w-full">
+        <thead class="text-left bg-muted/60">
           <tr>
-            <th class="px-2 py-1.5 font-mono">{{ $t('dbadmin.meta.colField') }}</th>
-            <th class="px-2 py-1.5 font-mono">{{ $t('common.type') }}</th>
-            <th class="px-2 py-1.5">{{ $t('dbadmin.meta.colNullable') }}</th>
-            <th class="px-2 py-1.5">{{ $t('dbadmin.meta.colKey') }}</th>
-            <th class="px-2 py-1.5">{{ $t('dbadmin.meta.colDefault') }}</th>
-            <th class="px-2 py-1.5">{{ $t('common.remark') }}</th>
+            <th class="font-mono px-2 py-1.5">
+              {{ $t('dbadmin.meta.colField') }}
+            </th>
+            <th class="font-mono px-2 py-1.5">
+              {{ $t('common.type') }}
+            </th>
+            <th class="px-2 py-1.5">
+              {{ $t('dbadmin.meta.colNullable') }}
+            </th>
+            <th class="px-2 py-1.5">
+              {{ $t('dbadmin.meta.colKey') }}
+            </th>
+            <th class="px-2 py-1.5">
+              {{ $t('dbadmin.meta.colDefault') }}
+            </th>
+            <th class="px-2 py-1.5">
+              {{ $t('common.remark') }}
+            </th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="c in columns" :key="c.name" class="border-t hover:bg-accent/30">
-            <td class="px-2 py-1 font-mono">{{ c.name }}</td>
-            <td class="px-2 py-1 font-mono text-muted-foreground">{{ c.dataType }}</td>
-            <td class="px-2 py-1">{{ c.nullable ? 'YES' : 'NO' }}</td>
-            <td class="px-2 py-1">
-              <span v-if="c.key" class="rounded bg-amber-500/20 px-1 text-[10px] text-amber-600">{{ c.key }}</span>
+            <td class="font-mono px-2 py-1">
+              {{ c.name }}
             </td>
-            <td class="max-w-40 truncate px-2 py-1 font-mono" :title="c.default ?? ''">{{ c.default ?? '' }}</td>
-            <td class="max-w-48 truncate px-2 py-1" :title="c.comment">{{ c.comment }}</td>
+            <td class="text-muted-foreground font-mono px-2 py-1">
+              {{ c.dataType }}
+            </td>
+            <td class="px-2 py-1">
+              {{ c.nullable ? 'YES' : 'NO' }}
+            </td>
+            <td class="px-2 py-1">
+              <span v-if="c.key" class="text-[10px] text-amber-600 px-1 rounded bg-amber-500/20">{{ c.key }}</span>
+            </td>
+            <td class="font-mono px-2 py-1 max-w-40 truncate" :title="c.default ?? ''">
+              {{ c.default ?? '' }}
+            </td>
+            <td class="px-2 py-1 max-w-48 truncate" :title="c.comment">
+              {{ c.comment }}
+            </td>
           </tr>
           <tr v-if="!columns.length">
-            <td colspan="6" class="px-3 py-4 text-center text-muted-foreground">{{ $t('dbadmin.meta.noColumns') }}</td>
+            <td colspan="6" class="text-muted-foreground px-3 py-4 text-center">
+              {{ $t('dbadmin.meta.noColumns') }}
+            </td>
           </tr>
         </tbody>
       </table>
 
       <!-- 索引 -->
-      <table v-else-if="tab === 'indexes'" class="w-full text-xs">
-        <thead class="bg-muted/60 text-left">
+      <table v-else-if="tab === 'indexes'" class="text-xs w-full">
+        <thead class="text-left bg-muted/60">
           <tr>
-            <th class="px-2 py-1.5 font-mono">{{ $t('dbadmin.common.indexName') }}</th>
-            <th class="px-2 py-1.5">{{ $t('dbadmin.meta.colColumns') }}</th>
-            <th class="px-2 py-1.5">{{ $t('dbadmin.common.uniqueLabel') }}</th>
+            <th class="font-mono px-2 py-1.5">
+              {{ $t('dbadmin.common.indexName') }}
+            </th>
+            <th class="px-2 py-1.5">
+              {{ $t('dbadmin.meta.colColumns') }}
+            </th>
+            <th class="px-2 py-1.5">
+              {{ $t('dbadmin.common.uniqueLabel') }}
+            </th>
             <th class="w-10" />
           </tr>
         </thead>
         <tbody>
           <tr v-for="idx in indexes" :key="idx.name" class="border-t hover:bg-accent/30">
-            <td class="px-2 py-1 font-mono">
+            <td class="font-mono px-2 py-1">
               {{ idx.name }}
-              <span v-if="idx.primary" class="ml-1 rounded bg-amber-500/20 px-1 text-[10px] text-amber-600">PK</span>
+              <span v-if="idx.primary" class="text-[10px] text-amber-600 ml-1 px-1 rounded bg-amber-500/20">PK</span>
             </td>
-            <td class="px-2 py-1 font-mono text-muted-foreground">{{ idx.columns.join(', ') }}</td>
-            <td class="px-2 py-1">{{ idx.unique ? '✓' : '' }}</td>
+            <td class="text-muted-foreground font-mono px-2 py-1">
+              {{ idx.columns.join(', ') }}
+            </td>
+            <td class="px-2 py-1">
+              {{ idx.unique ? '✓' : '' }}
+            </td>
             <td class="px-1 text-center">
-              <button
-                type="button"
-                class="rounded p-0.5 text-muted-foreground hover:text-red-500"
-                :title="$t('dbadmin.common.indexDeleteTitle')"
-                @click="dropIndex(idx.name)"
-              >
+              <FaButton v-if="!idx.primary" variant="ghost" size="icon-sm" class="text-destructive!" :title="$t('dbadmin.common.indexDeleteTitle')" :aria-label="$t('dbadmin.common.indexDeleteTitle')" @click="dropIndex(idx.name)">
                 <YdMorphIcon name="trash" :size="13" />
-              </button>
+              </FaButton>
             </td>
           </tr>
           <tr v-if="!indexes.length">
-            <td colspan="4" class="px-3 py-4 text-center text-muted-foreground">{{ $t('dbadmin.common.noIndexes') }}</td>
+            <td colspan="4" class="text-muted-foreground px-3 py-4 text-center">
+              {{ $t('dbadmin.common.noIndexes') }}
+            </td>
           </tr>
         </tbody>
       </table>
 
       <!-- DDL -->
-      <pre v-else class="overflow-auto p-3 font-mono text-xs leading-relaxed">{{ ddl || $t('dbadmin.meta.noDdl') }}</pre>
+      <pre v-else class="text-xs leading-relaxed font-mono p-3 overflow-auto">{{ ddl || $t('dbadmin.meta.noDdl') }}</pre>
     </div>
 
     <!-- 新建索引弹窗 -->
-    <FaModal v-model="idxOpen" :destroy-on-close="true" :title="$t('dbadmin.meta.createIndex')" :width="460">
-      <div class="space-y-3 p-1 text-sm">
-        <div class="flex items-center gap-2">
-          <label class="w-24 text-right text-xs">{{ $t('dbadmin.common.indexName') }}</label>
-          <input
+    <FaModal v-model="idxOpen" :destroy-on-close="true" :title="$t('dbadmin.meta.createIndex')" class="max-w-lg!">
+      <div class="text-sm p-1 space-y-3">
+        <div class="flex gap-2 items-center">
+          <label class="text-xs text-right w-24">{{ $t('dbadmin.common.indexName') }}</label>
+          <FaInput
             v-model="idxForm.name"
-            class="flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+            class="flex-1 min-w-0" input-class="font-mono text-xs" :aria-label="$t('dbadmin.common.indexName')"
             :placeholder="$t('dbadmin.meta.autoGenerateDdl')"
-          >
+          />
         </div>
-        <div class="flex items-center gap-2">
-          <label class="w-24 text-right text-xs">{{ $t('dbadmin.meta.columnsComma') }}</label>
-          <input
+        <div class="flex gap-2 items-center">
+          <label class="text-xs text-right w-24">{{ $t('dbadmin.meta.columnsComma') }}</label>
+          <FaInput
             v-model="idxForm.columnsText"
-            class="flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
+            class="flex-1 min-w-0" input-class="font-mono text-xs" :aria-label="$t('dbadmin.meta.columnsComma')"
             placeholder="col1, col2"
-          >
+          />
         </div>
-        <div class="flex items-center gap-2">
-          <label class="w-24 text-right text-xs">{{ $t('dbadmin.common.uniqueIndex') }}</label>
+        <div class="flex gap-2 items-center">
+          <label class="text-xs text-right w-24">{{ $t('dbadmin.common.uniqueIndex') }}</label>
           <FaSwitch v-model="idxForm.unique" />
         </div>
       </div>
       <template #footer>
-        <FaButton size="sm" @click="idxOpen = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton type="primary" size="sm" @click="submitIndex">{{ $t('common.create') }}</FaButton>
+        <FaButton variant="outline" size="sm" @click="idxOpen = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton size="sm" @click="submitIndex">
+          {{ $t('common.create') }}
+        </FaButton>
       </template>
     </FaModal>
   </div>

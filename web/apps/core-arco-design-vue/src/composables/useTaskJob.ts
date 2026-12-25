@@ -1,6 +1,7 @@
-import { ref } from 'vue'
 import type { AppTask } from '@/api/modules/task'
+import { ref } from 'vue'
 import { taskApi } from '@/api/modules/task'
+import { i18n } from '@/locales'
 import { useTaskCenterStore } from '@/store/modules/taskCenter'
 
 /**
@@ -55,8 +56,12 @@ export function useTaskJob() {
       if (t.status === 'success') {
         await opts.onSuccess?.(t, out)
       }
+      else if (t.status === 'canceled') {
+        toast.warning(i18n.global.t('layout.app.taskCanceled'))
+        opts.onError?.(t)
+      }
       else {
-        toast.error(t.error || '任务执行失败')
+        toast.error(t.error || i18n.global.t('layout.app.taskFailed'))
         opts.onError?.(t)
       }
     }, 2000)

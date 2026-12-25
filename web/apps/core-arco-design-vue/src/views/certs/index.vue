@@ -5,6 +5,7 @@ import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
 import { certApi, parseAltDomains } from '@/api/modules/cert'
 import siteApi from '@/api/modules/site'
 import YdDataTable from '@/components/YdDataTable/index.vue'
+import YdTableToolbar from '@/components/YdTableToolbar/index.vue'
 import { useTaskJob } from '@/composables/useTaskJob'
 import { i18n, tr } from '@/locales'
 
@@ -66,11 +67,12 @@ const filteredCerts = computed(() => {
 
 // ---- 状态展示 ----
 
-const caLabel: Record<string, string> = { letsencrypt: "Let's Encrypt", zerossl: 'ZeroSSL', buypass: 'Buypass' }
+const caLabel: Record<string, string> = { letsencrypt: 'Let\'s Encrypt', zerossl: 'ZeroSSL', buypass: 'Buypass' }
 
 function expiry(c: Certificate) {
-  if (!c.notAfter)
+  if (!c.notAfter) {
     return { text: '—', cls: 'text-muted-foreground', days: 0 }
+  }
   const d = new Date(c.notAfter)
   const days = Math.floor((d.getTime() - Date.now()) / 86400000)
   const cls = days < 0 ? 'text-red-500' : days < 15 ? 'text-amber-500' : ''
@@ -420,40 +422,28 @@ onMounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="shield" :size="24" />
-          <span>{{ $t('certs.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('certs.desc') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton size="sm" @click="openIssue">
-          <FaIcon name="i-lucide:badge-check" class="mr-1" /> {{ $t('certs.issue') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openUpload">
-          <FaIcon name="i-lucide:upload" class="mr-1" /> {{ $t('certs.upload') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openSelf">
-          <FaIcon name="i-lucide:pen-tool" class="mr-1" /> {{ $t('certs.selfSigned') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openAcme">
-          <FaIcon name="i-lucide:user-round" class="mr-1" /> {{ $t('certs.acmeAccounts') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openDns">
-          <FaIcon name="i-lucide:cloud" class="mr-1" /> {{ $t('certs.dnsAccounts') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
-      <div class="mb-3 flex items-center gap-2">
+      <YdTableToolbar>
         <FaInput v-model="keyword" :placeholder="$t('certs.searchPlaceholder')" class="w-56!" />
-        <span class="ml-auto text-xs text-muted-foreground">{{ $t('common.total', { n: filteredCerts.length }) }}</span>
-      </div>
+        <span class="text-xs text-muted-foreground">{{ $t('common.total', { n: filteredCerts.length }) }}</span>
+        <template #actions>
+          <FaButton size="sm" @click="openIssue">
+            <FaIcon name="i-lucide:badge-check" class="mr-1" /> {{ $t('certs.issue') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="openUpload">
+            <FaIcon name="i-lucide:upload" class="mr-1" /> {{ $t('certs.upload') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="openSelf">
+            <FaIcon name="i-lucide:pen-tool" class="mr-1" /> {{ $t('certs.selfSigned') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="openAcme">
+            <FaIcon name="i-lucide:user-round" class="mr-1" /> {{ $t('certs.acmeAccounts') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="openDns">
+            <FaIcon name="i-lucide:cloud" class="mr-1" /> {{ $t('certs.dnsAccounts') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
 
       <YdDataTable
         :columns="certColumns"
@@ -469,11 +459,15 @@ onMounted(() => {
           <span class="text-xs text-muted-foreground">{{ c.id }}</span>
         </template>
         <template #cell-domain="{ item: c }">
-          <div class="font-medium">{{ c.domain }}</div>
-          <div v-if="c.sites?.length" class="text-xs text-muted-foreground">{{ $t('certs.boundTo', { sites: c.sites.join('、') }) }}</div>
+          <div class="font-medium">
+            {{ c.domain }}
+          </div>
+          <div v-if="c.sites?.length" class="text-xs text-muted-foreground">
+            {{ $t('certs.boundTo', { sites: c.sites.join('、') }) }}
+          </div>
         </template>
         <template #cell-altDomains="{ item: c }">
-          <span class="block max-w-48 truncate font-mono text-xs text-muted-foreground" :title="parseAltDomains(c.altDomains).join(', ')">
+          <span class="text-xs text-muted-foreground font-mono max-w-48 block truncate" :title="parseAltDomains(c.altDomains).join(', ')">
             {{ parseAltDomains(c.altDomains).join(', ') || '—' }}
           </span>
         </template>
@@ -486,7 +480,7 @@ onMounted(() => {
           </span>
         </template>
         <template #cell-status="{ item: c }">
-          <span class="rounded-full px-2 py-0.5 text-xs" :class="statusCls[c.status] || 'bg-muted text-muted-foreground'">
+          <span class="text-xs px-2 py-0.5 rounded-full" :class="statusCls[c.status] || 'bg-muted text-muted-foreground'">
             {{ tr(`certs.status.${c.status}`, c.status) }}
           </span>
         </template>
@@ -494,7 +488,7 @@ onMounted(() => {
           <span class="text-xs text-muted-foreground">{{ c.issuer || '—' }}</span>
         </template>
         <template #cell-remark="{ item: c }">
-          <span class="block max-w-32 truncate text-xs" :title="c.remark">{{ c.remark || '—' }}</span>
+          <span class="text-xs max-w-32 block truncate" :title="c.remark">{{ c.remark || '—' }}</span>
         </template>
         <template #cell-autoRenew="{ item: c }">
           <label v-if="c.provider === 'acme'" class="inline-flex cursor-pointer items-center">
@@ -506,11 +500,19 @@ onMounted(() => {
           <span class="text-xs" :class="expiry(c).cls">{{ expiry(c).text }}</span>
         </template>
         <template #cell-actions="{ item: c }">
-          <div class="flex items-center justify-end gap-1">
-            <FaButton variant="ghost" size="sm" @click="openDetail(c)">{{ $t('common.detail') }}</FaButton>
-            <FaButton v-if="c.provider === 'acme'" variant="ghost" size="sm" :loading="renewing" @click="renew(c)">{{ $t('certs.renew') }}</FaButton>
-            <FaButton variant="ghost" size="sm" @click="openEdit(c)">{{ $t('common.edit') }}</FaButton>
-            <FaButton variant="ghost" size="sm" class="text-red-500!" @click="removeCert(c)">{{ $t('common.delete') }}</FaButton>
+          <div class="flex gap-1 items-center justify-end">
+            <FaButton variant="ghost" size="sm" @click="openDetail(c)">
+              {{ $t('common.detail') }}
+            </FaButton>
+            <FaButton v-if="c.provider === 'acme'" variant="ghost" size="sm" :loading="renewing" @click="renew(c)">
+              {{ $t('certs.renew') }}
+            </FaButton>
+            <FaButton variant="ghost" size="sm" @click="openEdit(c)">
+              {{ $t('common.edit') }}
+            </FaButton>
+            <FaButton variant="ghost" size="sm" class="text-red-500!" @click="removeCert(c)">
+              {{ $t('common.delete') }}
+            </FaButton>
           </div>
         </template>
       </YdDataTable>
@@ -528,228 +530,292 @@ onMounted(() => {
             @update:model-value="setChallengeType"
           />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.mainDomain') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.mainDomain') }}</span>
           <FaInput v-model="issueForm.domain" :placeholder="$t(isHTTP01 ? 'certs.http01DomainPlaceholder' : 'certs.mainDomainPlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-start gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.altDomainsCol') }}</span>
-          <textarea v-model="issueForm.altDomains" class="h-14 flex-1 rounded-md border border-input bg-background p-2 font-mono text-xs outline-none focus:ring-1 focus:ring-primary" :placeholder="$t('certs.altDomainsPlaceholder')" />
+        <div class="flex gap-3 items-start">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.altDomainsCol') }}</span>
+          <textarea v-model="issueForm.altDomains" class="text-xs font-mono p-2 outline-none border border-input rounded-md bg-background flex-1 h-14 focus:ring-1 focus:ring-primary" :placeholder="$t('certs.altDomainsPlaceholder')" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.acmeAccounts') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.acmeAccounts') }}</span>
           <YdSelect v-model="issueForm.acmeAccountId" button-class="flex-1" :options="[{ label: $t('certs.defaultAcme'), value: 0 }, ...acmeAccounts.map(a => ({ label: `${a.email}（${caLabel[a.caType]}）`, value: a.id }))]" />
         </div>
         <div v-if="!isHTTP01" class="flex gap-3 items-center">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.dnsAccounts') }}</span>
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.dnsAccounts') }}</span>
           <YdSelect v-model="issueForm.dnsAccountId" button-class="flex-1" :options="dnsAccountOptions" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('common.remark') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('common.remark') }}</span>
           <FaInput v-model="issueForm.remark" :placeholder="$t('certs.issueRemarkPlaceholder')" class="flex-1" />
         </div>
         <div class="flex flex-col gap-1">
-          <span class="text-sm">{{ $t('certs.deploySites') }}<span class="ml-1 text-xs text-muted-foreground">{{ $t('certs.deploySitesHint') }}</span></span>
+          <span class="text-sm">{{ $t('certs.deploySites') }}<span class="text-xs text-muted-foreground ml-1">{{ $t('certs.deploySitesHint') }}</span></span>
           <div v-if="issueDeploySites.length" class="p-2 border border-input rounded-md max-h-36 overflow-y-auto">
             <label v-for="st in issueDeploySites" :key="st.id" class="text-sm px-1 py-0.5 rounded flex gap-2 cursor-pointer items-center hover:bg-muted/60">
               <input v-model="issueForm.deploySiteIds" type="checkbox" :value="st.id">
-              <span class="truncate">{{ st.name }}<span class="ml-1 font-mono text-xs text-muted-foreground">{{ st.domain }}</span></span>
-              <span v-if="st.certDomain" class="ml-auto shrink-0 text-xs text-muted-foreground">{{ $t('certs.deployCurrent') }}{{ st.certDomain }}</span>
+              <span class="truncate">{{ st.name }}<span class="text-xs text-muted-foreground font-mono ml-1">{{ st.domain }}</span></span>
+              <span v-if="st.certDomain" class="text-xs text-muted-foreground ml-auto shrink-0">{{ $t('certs.deployCurrent') }}{{ st.certDomain }}</span>
             </label>
           </div>
           <div v-else class="text-xs text-muted-foreground p-2 rounded-md bg-muted/50">
             {{ $t(isHTTP01 ? 'certs.http01NoDeploySites' : 'certs.noSitesHint') }}
           </div>
         </div>
-        <label class="flex cursor-pointer items-center gap-2 text-sm">
+        <label class="text-sm flex gap-2 cursor-pointer items-center">
           <input v-model="issueForm.autoRenew" type="checkbox"> {{ $t('certs.autoRenew') }}
           <span class="text-xs text-muted-foreground">{{ $t(isHTTP01 ? 'certs.http01AutoRenewHint' : 'certs.autoRenewHint') }}</span>
         </label>
-        <div class="rounded-md bg-muted/50 p-3 text-xs text-muted-foreground">
+        <div class="text-xs text-muted-foreground p-3 rounded-md bg-muted/50">
           {{ $t(isHTTP01 ? 'certs.http01Hint' : 'certs.dnsApiHint') }}
         </div>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="issueVisible = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton :loading="issueSaving" @click="doIssue">{{ $t('certs.confirmIssue') }}</FaButton>
+        <FaButton variant="outline" @click="issueVisible = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="issueSaving" @click="doIssue">
+          {{ $t('certs.confirmIssue') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- 上传证书 -->
     <FaModal v-model="uploadVisible" :title="$t('certs.upload')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.certName') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.certName') }}</span>
           <FaInput v-model="uploadForm.certName" :placeholder="$t('certs.certNamePlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.mainDomain') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.mainDomain') }}</span>
           <FaInput v-model="uploadForm.domain" :placeholder="$t('certs.domainPlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-start gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.certPem') }}</span>
-          <textarea v-model="uploadForm.certPem" class="h-24 flex-1 rounded-md border border-input bg-background p-2 font-mono text-xs outline-none focus:ring-1 focus:ring-primary" :placeholder="$t('certs.certPemPlaceholder')" />
+        <div class="flex gap-3 items-start">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.certPem') }}</span>
+          <textarea v-model="uploadForm.certPem" class="text-xs font-mono p-2 outline-none border border-input rounded-md bg-background flex-1 h-24 focus:ring-1 focus:ring-primary" :placeholder="$t('certs.certPemPlaceholder')" />
         </div>
-        <div class="flex items-start gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.keyPem') }}</span>
-          <textarea v-model="uploadForm.keyPem" class="h-24 flex-1 rounded-md border border-input bg-background p-2 font-mono text-xs outline-none focus:ring-1 focus:ring-primary" :placeholder="$t('certs.keyPemPlaceholder')" />
+        <div class="flex gap-3 items-start">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.keyPem') }}</span>
+          <textarea v-model="uploadForm.keyPem" class="text-xs font-mono p-2 outline-none border border-input rounded-md bg-background flex-1 h-24 focus:ring-1 focus:ring-primary" :placeholder="$t('certs.keyPemPlaceholder')" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('common.remark') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('common.remark') }}</span>
           <FaInput v-model="uploadForm.remark" class="flex-1" />
         </div>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="uploadVisible = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton :loading="uploadSaving" @click="doUpload">{{ $t('common.upload') }}</FaButton>
+        <FaButton variant="outline" @click="uploadVisible = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="uploadSaving" @click="doUpload">
+          {{ $t('common.upload') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- 自签证书 -->
     <FaModal v-model="selfVisible" :title="$t('certs.selfSigned')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.domainCol') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.domainCol') }}</span>
           <FaInput v-model="selfForm.domain" :placeholder="$t('certs.selfDomainPlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.validity') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.validity') }}</span>
           <FaInput v-model.number="selfForm.days" class="w-32!" />
           <span class="text-xs text-muted-foreground">{{ $t('certs.days') }}</span>
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('common.remark') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('common.remark') }}</span>
           <FaInput v-model="selfForm.remark" class="flex-1" />
         </div>
-        <div class="rounded-md bg-muted/50 p-3 text-xs text-muted-foreground">
+        <div class="text-xs text-muted-foreground p-3 rounded-md bg-muted/50">
           {{ $t('certs.selfHint') }}
         </div>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="selfVisible = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton :loading="selfSaving" @click="doSelf">{{ $t('certs.generate') }}</FaButton>
+        <FaButton variant="outline" @click="selfVisible = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="selfSaving" @click="doSelf">
+          {{ $t('certs.generate') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- DNS 账户 -->
     <FaModal v-model="dnsVisible" :title="$t('certs.dnsAccounts')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="overflow-hidden rounded-lg border">
-          <table class="w-full text-sm">
-            <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+        <div class="border rounded-lg overflow-hidden">
+          <table class="text-sm w-full">
+            <thead class="text-xs text-muted-foreground text-left bg-muted/50">
               <tr>
-                <th class="px-3 py-2">{{ $t('common.name') }}</th>
-                <th class="px-3 py-2">{{ $t('common.type') }}</th>
-                <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+                <th class="px-3 py-2">
+                  {{ $t('common.name') }}
+                </th>
+                <th class="px-3 py-2">
+                  {{ $t('common.type') }}
+                </th>
+                <th class="px-3 py-2 text-right">
+                  {{ $t('common.operation') }}
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!dnsAccounts.length">
-                <td colspan="3" class="px-3 py-6 text-center text-xs text-muted-foreground">{{ $t('certs.noDnsAccounts') }}</td>
+                <td colspan="3" class="text-xs text-muted-foreground px-3 py-6 text-center">
+                  {{ $t('certs.noDnsAccounts') }}
+                </td>
               </tr>
               <tr v-for="a in dnsAccounts" :key="a.id" class="border-t">
-                <td class="px-3 py-2">{{ a.name }}</td>
-                <td class="px-3 py-2 text-xs text-muted-foreground">{{ tr(`certs.provider.${a.provider}`, a.provider) }}</td>
+                <td class="px-3 py-2">
+                  {{ a.name }}
+                </td>
+                <td class="text-xs text-muted-foreground px-3 py-2">
+                  {{ tr(`certs.provider.${a.provider}`, a.provider) }}
+                </td>
                 <td class="px-3 py-2 text-right">
-                  <FaButton variant="ghost" size="sm" class="text-red-500!" @click="removeDns(a)">{{ $t('common.delete') }}</FaButton>
+                  <FaButton variant="ghost" size="sm" class="text-red-500!" @click="removeDns(a)">
+                    {{ $t('common.delete') }}
+                  </FaButton>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div class="rounded-md border p-3">
-          <div class="mb-2 text-sm font-medium">{{ $t('certs.createDnsAccount') }}</div>
+        <div class="p-3 border rounded-md">
+          <div class="text-sm font-medium mb-2">
+            {{ $t('certs.createDnsAccount') }}
+          </div>
           <div class="flex flex-col gap-2">
-            <div class="flex items-center gap-2">
+            <div class="flex gap-2 items-center">
               <FaInput v-model="dnsForm.name" :placeholder="$t('certs.dnsNamePlaceholder')" class="flex-1" />
               <YdSelect v-model="dnsForm.provider" :options="[{ label: $t('certs.provider.aliyun'), value: 'aliyun' }, { label: $t('certs.provider.dnspod'), value: 'dnspod' }, { label: $t('certs.provider.cloudflare'), value: 'cloudflare' }]" />
             </div>
             <FaInput v-model="dnsForm.accessKey" :placeholder="$t('certs.accessKeyPlaceholder')" />
             <FaInput v-model="dnsForm.secret" placeholder="AccessKey Secret / SecretKey / Global API Key" type="password" />
             <div class="flex justify-end">
-              <FaButton size="sm" :loading="dnsSaving" @click="doCreateDns">{{ $t('common.create') }}</FaButton>
+              <FaButton size="sm" :loading="dnsSaving" @click="doCreateDns">
+                {{ $t('common.create') }}
+              </FaButton>
             </div>
           </div>
         </div>
-        <div class="text-xs text-muted-foreground">{{ $t('certs.credHint') }}</div>
+        <div class="text-xs text-muted-foreground">
+          {{ $t('certs.credHint') }}
+        </div>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="dnsVisible = false">{{ $t('common.close') }}</FaButton>
+        <FaButton variant="outline" @click="dnsVisible = false">
+          {{ $t('common.close') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- Acme 账户 -->
     <FaModal v-model="acmeVisible" :title="$t('certs.acmeAccounts')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="overflow-hidden rounded-lg border">
-          <table class="w-full text-sm">
-            <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+        <div class="border rounded-lg overflow-hidden">
+          <table class="text-sm w-full">
+            <thead class="text-xs text-muted-foreground text-left bg-muted/50">
               <tr>
-                <th class="px-3 py-2">{{ $t('certs.emailCol') }}</th>
-                <th class="px-3 py-2">CA</th>
-                <th class="px-3 py-2">{{ $t('certs.keyAlgCol') }}</th>
-                <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+                <th class="px-3 py-2">
+                  {{ $t('certs.emailCol') }}
+                </th>
+                <th class="px-3 py-2">
+                  CA
+                </th>
+                <th class="px-3 py-2">
+                  {{ $t('certs.keyAlgCol') }}
+                </th>
+                <th class="px-3 py-2 text-right">
+                  {{ $t('common.operation') }}
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!acmeAccounts.length">
-                <td colspan="4" class="px-3 py-6 text-center text-xs text-muted-foreground">{{ $t('certs.noAcmeAccounts') }}</td>
+                <td colspan="4" class="text-xs text-muted-foreground px-3 py-6 text-center">
+                  {{ $t('certs.noAcmeAccounts') }}
+                </td>
               </tr>
               <tr v-for="a in acmeAccounts" :key="a.id" class="border-t">
-                <td class="px-3 py-2">{{ a.email }}</td>
-                <td class="px-3 py-2 text-xs text-muted-foreground">{{ caLabel[a.caType] || a.caType }}</td>
-                <td class="px-3 py-2 font-mono text-xs text-muted-foreground">{{ a.keyType }}</td>
+                <td class="px-3 py-2">
+                  {{ a.email }}
+                </td>
+                <td class="text-xs text-muted-foreground px-3 py-2">
+                  {{ caLabel[a.caType] || a.caType }}
+                </td>
+                <td class="text-xs text-muted-foreground font-mono px-3 py-2">
+                  {{ a.keyType }}
+                </td>
                 <td class="px-3 py-2 text-right">
-                  <FaButton variant="ghost" size="sm" class="text-red-500!" @click="removeAcme(a)">{{ $t('common.delete') }}</FaButton>
+                  <FaButton variant="ghost" size="sm" class="text-red-500!" @click="removeAcme(a)">
+                    {{ $t('common.delete') }}
+                  </FaButton>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div class="rounded-md border p-3">
-          <div class="mb-2 text-sm font-medium">{{ $t('certs.createAcmeAccount') }}</div>
+        <div class="p-3 border rounded-md">
+          <div class="text-sm font-medium mb-2">
+            {{ $t('certs.createAcmeAccount') }}
+          </div>
           <div class="flex flex-col gap-2">
             <FaInput v-model="acmeForm.email" :placeholder="$t('certs.emailPlaceholder')" />
-            <div class="flex items-center gap-2">
+            <div class="flex gap-2 items-center">
               <YdSelect v-model="acmeForm.caType" button-class="flex-1" :options="[{ label: `Let's Encrypt`, value: 'letsencrypt' }, 'zerossl', 'buypass']" />
               <YdSelect v-model="acmeForm.keyType" button-class="flex-1" :options="[{ label: 'EC 256', value: 'ec-256' }, { label: 'EC 384', value: 'ec-384' }, { label: 'RSA 2048', value: 'rsa-2048' }, { label: 'RSA 4096', value: 'rsa-4096' }]" />
-              <FaButton size="sm" :loading="acmeSaving" @click="doCreateAcme">{{ $t('common.create') }}</FaButton>
+              <FaButton size="sm" :loading="acmeSaving" @click="doCreateAcme">
+                {{ $t('common.create') }}
+              </FaButton>
             </div>
           </div>
         </div>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="acmeVisible = false">{{ $t('common.close') }}</FaButton>
+        <FaButton variant="outline" @click="acmeVisible = false">
+          {{ $t('common.close') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- 编辑证书 -->
     <FaModal v-model="editVisible" :title="$t('certs.editTitle')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('certs.domainCol') }}</span>
-          <span class="flex-1 font-mono text-sm">{{ editForm.domain }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('certs.domainCol') }}</span>
+          <span class="text-sm font-mono flex-1">{{ editForm.domain }}</span>
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('common.remark') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('common.remark') }}</span>
           <FaInput v-model="editForm.remark" class="flex-1" />
         </div>
-        <label class="flex cursor-pointer items-center gap-2 text-sm">
+        <label class="text-sm flex gap-2 cursor-pointer items-center">
           <input v-model="editForm.autoRenew" type="checkbox"> {{ $t('certs.autoRenew') }}
         </label>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="editVisible = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton :loading="editSaving" @click="doEdit">{{ $t('common.save') }}</FaButton>
+        <FaButton variant="outline" @click="editVisible = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="editSaving" @click="doEdit">
+          {{ $t('common.save') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- 证书详情 -->
     <FaModal v-model="detailVisible" :title="$t('certs.detailTitle')" :destroy-on-close="true">
-      <div v-if="detailLoading" class="py-8 text-center text-sm text-muted-foreground">{{ $t('common.loading') }}</div>
+      <div v-if="detailLoading" class="text-sm text-muted-foreground py-8 text-center">
+        {{ $t('common.loading') }}
+      </div>
       <div v-else-if="detailData" class="space-y-3">
-        <div class="rounded-md border p-3 text-sm">
-          <div class="grid grid-cols-[5rem_1fr] gap-y-2 text-xs">
+        <div class="text-sm p-3 border rounded-md">
+          <div class="text-xs gap-y-2 grid grid-cols-[5rem_1fr]">
             <span class="text-muted-foreground">{{ $t('certs.mainDomain') }}</span><span class="font-mono">{{ detailData.cert.domain }}</span>
             <span class="text-muted-foreground">{{ $t('certs.certName') }}</span><span class="font-mono">{{ detailData.cert.certName }}</span>
             <span class="text-muted-foreground">{{ $t('certs.issuerCol') }}</span><span>{{ detailData.cert.issuer || '—' }}</span>
@@ -760,10 +826,12 @@ onMounted(() => {
             <span class="text-muted-foreground">{{ $t('certs.boundSites') }}</span><span>{{ detailData.cert.sites?.join('、') || $t('certs.notBound') }}</span>
           </div>
         </div>
-        <pre class="max-h-72 overflow-auto rounded-md bg-muted/50 p-3 font-mono text-[11px] leading-relaxed">{{ detailData.text || $t('certs.noCertFile') }}</pre>
+        <pre class="text-[11px] leading-relaxed font-mono p-3 rounded-md bg-muted/50 max-h-72 overflow-auto">{{ detailData.text || $t('certs.noCertFile') }}</pre>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="detailVisible = false">{{ $t('common.close') }}</FaButton>
+        <FaButton variant="outline" @click="detailVisible = false">
+          {{ $t('common.close') }}
+        </FaButton>
       </template>
     </FaModal>
   </div>

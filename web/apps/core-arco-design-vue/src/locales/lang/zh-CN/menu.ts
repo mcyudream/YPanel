@@ -13,6 +13,7 @@ export default {
   // 智能
   ai: '智能',
   aiChat: '对话',
+  aiWorkflows: '工作流',
   aiProviders: '供应商',
   aiKnowledge: '知识库',
   aiWorkspace: '工作空间',

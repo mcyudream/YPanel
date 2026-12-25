@@ -42,6 +42,7 @@ var routeDomainMap = map[string]string{
 	"/middleware":       "middleware",
 	"/db-admin":         "databases",
 	"/cron":             "tasks",
+	"/workflows":        "workflows",
 	"/store":            "store",
 	"/compose":          "compose",
 	"/system":           "system",

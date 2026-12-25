@@ -96,7 +96,8 @@ func Setup(d *Deps) (*gin.Engine, error) {
 	setAPI := &api.SettingsAPI{Settings: d.Settings}
 	composeAPI := &api.ComposeAPI{Nodes: d.Nodes, Src2: d.Src2, Creds: d.Creds}
 	credAPI := &api.GitCredAPI{Creds: d.Creds}
-	cronAPI := &api.CronAPI{DB: d.CronDB(), Cron: d.Cron}
+	cronAPI := &api.CronAPI{Cron: d.Cron}
+	workflowAPI := &api.WorkflowAPI{Cron: d.Cron}
 	scriptAPI := &api.ScriptAPI{Scripts: d.Scripts}
 	aiAPI := &api.AIAPI{AI: d.AI, Nodes: d.Nodes}
 	dbAPI := &api.DatabaseAPI{DBS: d.DBS}
@@ -345,6 +346,14 @@ func Setup(d *Deps) (*gin.Engine, error) {
 			authed.DELETE("/cron/tasks/:id", pm("cron:write"), cronAPI.Delete)
 			authed.POST("/cron/tasks/:id/run", pm("cron:write"), cronAPI.Run)
 			authed.GET("/cron/logs", pm("cron:read"), cronAPI.Logs)
+			authed.GET("/workflows", pm("workflow:read"), workflowAPI.List)
+			authed.POST("/workflows", pm("workflow:write"), workflowAPI.Create)
+			authed.GET("/workflows/:id", pm("workflow:read"), workflowAPI.Get)
+			authed.PUT("/workflows/:id", pm("workflow:write"), workflowAPI.Update)
+			authed.PUT("/workflows/:id/enabled", pm("workflow:write"), workflowAPI.SetEnabled)
+			authed.POST("/workflows/:id/run", pm("workflow:write"), workflowAPI.Run)
+			authed.GET("/workflows/:id/runs", pm("workflow:read"), workflowAPI.Runs)
+			authed.DELETE("/workflows/:id", pm("workflow:write"), workflowAPI.Delete)
 
 			authed.GET("/database/instances", pm("db:read"), dbAPI.List)
 			authed.POST("/database/instances", pm("db:write"), dbAPI.Create)
@@ -512,6 +521,7 @@ func Setup(d *Deps) (*gin.Engine, error) {
 
 				authed.GET("/tasks", taskAPI.List)
 				authed.GET("/tasks/:id", taskAPI.Get)
+				authed.POST("/tasks/:id/cancel", taskAPI.Cancel)
 				authed.DELETE("/tasks/:id", taskAPI.Delete)
 				authed.DELETE("/tasks", taskAPI.Clear)
 

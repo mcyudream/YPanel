@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { DnsConfig, DnsOverview, DnsRecord, DnsRecordType } from '@/api/modules/dns'
-import apiDns from '@/api/modules/dns'
-import { i18n, tr } from '@/locales'
-import YdNodeSelect from '@/components/YdNodeSelect/index.vue'
-import YdDataTable from '@/components/YdDataTable/index.vue'
 import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
+import apiDns from '@/api/modules/dns'
+import YdDataTable from '@/components/YdDataTable/index.vue'
+import YdNodeSelect from '@/components/YdNodeSelect/index.vue'
+import YdTableToolbar from '@/components/YdTableToolbar/index.vue'
+import { i18n, tr } from '@/locales'
 
 defineOptions({
   name: 'DnsIndex',
@@ -386,91 +387,97 @@ onMounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="radar" :size="24" />
-          <span>{{ $t('dns.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('dns.desc') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
+    <FaPageMain>
+      <YdTableToolbar>
         <YdNodeSelect v-model="nodeId" button-class="w-44" @loaded="onNodesLoaded" />
-        <FaButton variant="outline" size="sm" :loading="ovLoading" @click="loadOverview">
-          <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openSettings">
-          <FaIcon name="i-lucide:settings" class="mr-1" /> {{ $t('dns.actions.settings') }}
-        </FaButton>
-        <FaButton v-if="!ov?.deployed" size="sm" :loading="deploying" @click="doDeploy">
-          <FaIcon name="i-lucide:rocket" class="mr-1" /> {{ $t('dns.actions.deploy') }}
-        </FaButton>
-        <template v-else>
-          <FaButton variant="outline" size="sm" :loading="applying" @click="doApply">
-            <FaIcon name="i-lucide:zap" class="mr-1" /> {{ $t('dns.actions.apply') }}
+        <template #actions>
+          <FaButton variant="outline" size="sm" :loading="ovLoading" @click="loadOverview">
+            <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
           </FaButton>
-          <FaButton variant="outline" size="sm" @click="doUndeploy">
-            <FaIcon name="i-lucide:power-off" class="mr-1" /> {{ $t('dns.actions.undeploy') }}
+          <FaButton variant="outline" size="sm" @click="openSettings">
+            <FaIcon name="i-lucide:settings" class="mr-1" /> {{ $t('dns.actions.settings') }}
+          </FaButton>
+          <FaButton v-if="!ov?.deployed" size="sm" :loading="deploying" @click="doDeploy">
+            <FaIcon name="i-lucide:rocket" class="mr-1" /> {{ $t('dns.actions.deploy') }}
+          </FaButton>
+          <template v-else>
+            <FaButton variant="outline" size="sm" :loading="applying" @click="doApply">
+              <FaIcon name="i-lucide:zap" class="mr-1" /> {{ $t('dns.actions.apply') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" @click="doUndeploy">
+              <FaIcon name="i-lucide:power-off" class="mr-1" /> {{ $t('dns.actions.undeploy') }}
+            </FaButton>
+          </template>
+          <FaButton size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('dns.records.create') }}
           </FaButton>
         </template>
-      </div>
-    </FaPageHeader>
+      </YdTableToolbar>
 
-    <FaPageMain>
       <!-- 部署状态卡 -->
-      <div class="grid grid-cols-2 gap-3 rounded-lg border p-4 md:grid-cols-3 lg:grid-cols-6">
+      <div class="p-4 border rounded-lg shrink-0 gap-3 grid grid-cols-2 lg:grid-cols-6 md:grid-cols-3">
         <div>
-          <div class="text-xs text-muted-foreground">{{ $t('dns.card.service') }}</div>
-          <div class="mt-1 flex items-center gap-1.5 text-sm font-medium">
-            <span class="inline-block size-1.5 rounded-full" :class="ov?.deployed && ov.container === 'running' ? 'bg-emerald-500' : 'bg-muted-foreground/40'" />
+          <div class="text-xs text-muted-foreground">
+            {{ $t('dns.card.service') }}
+          </div>
+          <div class="text-sm font-medium mt-1 flex gap-1.5 items-center">
+            <span class="rounded-full size-1.5 inline-block" :class="ov?.deployed && ov.container === 'running' ? 'bg-emerald-500' : 'bg-muted-foreground/40'" />
             {{ containerText }}
           </div>
         </div>
         <div>
-          <div class="text-xs text-muted-foreground">{{ $t('dns.card.node') }}</div>
-          <div class="mt-1 truncate text-sm" :title="ov?.deployNodeId">
+          <div class="text-xs text-muted-foreground">
+            {{ $t('dns.card.node') }}
+          </div>
+          <div class="text-sm mt-1 truncate" :title="ov?.deployNodeId">
             {{ ov?.deployNodeId || $t('dns.state.undeployed') }}
           </div>
         </div>
         <div>
-          <div class="text-xs text-muted-foreground">{{ $t('dns.card.listenIp') }}</div>
-          <div class="mt-1 font-mono text-sm">
+          <div class="text-xs text-muted-foreground">
+            {{ $t('dns.card.listenIp') }}
+          </div>
+          <div class="text-sm font-mono mt-1">
             {{ ov?.listenIp || $t('dns.state.notSet') }}
           </div>
         </div>
         <div>
-          <div class="text-xs text-muted-foreground">{{ $t('dns.card.port53') }}</div>
-          <div class="mt-1 truncate text-sm" :class="port53Text.ok ? '' : 'text-red-600'" :title="port53Text.text">
+          <div class="text-xs text-muted-foreground">
+            {{ $t('dns.card.port53') }}
+          </div>
+          <div class="text-sm mt-1 truncate" :class="port53Text.ok ? '' : 'text-red-600'" :title="port53Text.text">
             {{ port53Text.text }}
           </div>
         </div>
         <div>
-          <div class="text-xs text-muted-foreground">{{ $t('dns.card.upstreams') }}</div>
-          <div class="mt-1 truncate font-mono text-xs" :title="ov?.upstreams?.join('、')">
+          <div class="text-xs text-muted-foreground">
+            {{ $t('dns.card.upstreams') }}
+          </div>
+          <div class="text-xs font-mono mt-1 truncate" :title="ov?.upstreams?.join('、')">
             {{ ov?.upstreams?.join('、') || '—' }}
           </div>
         </div>
         <div>
-          <div class="text-xs text-muted-foreground">{{ $t('dns.card.records') }}</div>
-          <div class="mt-1 tabular-nums text-sm" :title="ov?.siteAlign ? $t('dns.card.recordsBreakdown', { manual: ov?.recordCount ?? 0, derived: ov?.siteAlignCount ?? 0 }) : undefined">
+          <div class="text-xs text-muted-foreground">
+            {{ $t('dns.card.records') }}
+          </div>
+          <div class="text-sm mt-1 tabular-nums" :title="ov?.siteAlign ? $t('dns.card.recordsBreakdown', { manual: ov?.recordCount ?? 0, derived: ov?.siteAlignCount ?? 0 }) : undefined">
             {{ ov?.effectiveCount ?? ov?.recordCount ?? 0 }}
             <span v-if="ov?.siteAlign" class="text-[11px] text-muted-foreground">{{ $t('dns.card.recordsBreakdown', { manual: ov?.recordCount ?? 0, derived: ov?.siteAlignCount ?? 0 }) }}</span>
           </div>
         </div>
       </div>
-      <div v-if="!ov?.deployed" class="mt-2 text-xs text-muted-foreground">
+      <div v-if="!ov?.deployed" class="text-xs text-muted-foreground mt-2 shrink-0">
         {{ $t('dns.hint.undeployed') }}
       </div>
-      <div v-else-if="ov.deployed && !ov.nodeMatch" class="mt-2 text-xs text-amber-600">
+      <div v-else-if="ov.deployed && !ov.nodeMatch" class="text-xs text-amber-600 mt-2 shrink-0">
         {{ $t('dns.hint.nodeMatch', { deployed: ov.deployNodeId, current: nodeId }) }}
       </div>
 
       <!-- 站点对齐预览 -->
-      <div v-if="ov?.siteAlign" class="mt-2 rounded-lg border p-3 text-xs">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="font-medium text-foreground">{{ $t('dns.align.title') }}</span>
+      <div v-if="ov?.siteAlign" class="text-xs mt-2 p-3 border rounded-lg shrink-0">
+        <div class="flex flex-wrap gap-2 items-center">
+          <span class="text-foreground font-medium">{{ $t('dns.align.title') }}</span>
           <span class="text-muted-foreground">
             {{ $t('dns.align.summary', { count: ov.siteAlignCount, sites: ov.siteAlignSites, ip: ov.siteAlignIp || $t('dns.align.noIp') }) }}
           </span>
@@ -479,19 +486,19 @@ onMounted(() => {
           <span
             v-for="e in ov.siteAlignPreview"
             :key="e.domain"
-            class="rounded-full bg-blue-500/10 px-2 py-0.5 font-mono text-[11px] text-blue-600"
+            class="text-[11px] text-blue-600 font-mono px-2 py-0.5 rounded-full bg-blue-500/10"
             :title="$t('dns.align.fromSite', { site: e.siteName })"
           >
             {{ e.domain }}
           </span>
         </div>
-        <div v-else class="mt-1.5 text-muted-foreground">
+        <div v-else class="text-muted-foreground mt-1.5">
           {{ $t('dns.align.empty') }}
         </div>
       </div>
 
       <!-- 测试解析 -->
-      <div class="mt-4 flex flex-wrap items-center gap-2">
+      <div class="mt-4 flex shrink-0 flex-wrap gap-2 items-center">
         <span class="text-sm text-muted-foreground">{{ $t('dns.check.label') }}</span>
         <FaInput v-model="checkDomain" :placeholder="$t('dns.check.placeholder')" class="w-64" @keyup.enter="doCheck" />
         <FaButton variant="outline" size="sm" :loading="checking" @click="doCheck">
@@ -499,16 +506,13 @@ onMounted(() => {
         </FaButton>
         <span v-if="ov?.listenIp" class="text-xs text-muted-foreground">{{ $t('dns.check.hint', { ip: ov.listenIp }) }}</span>
       </div>
-      <pre v-if="checkOutput" class="mt-2 max-h-48 overflow-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs">{{ checkOutput }}</pre>
+      <pre v-if="checkOutput" class="text-xs font-mono mt-2 p-3 border rounded-lg bg-muted/30 shrink-0 max-h-48 overflow-auto">{{ checkOutput }}</pre>
 
       <!-- 解析记录表 -->
-      <div class="mt-6 flex items-center justify-between">
+      <div class="mt-6 flex shrink-0 items-center justify-between">
         <div class="text-sm font-medium">
           {{ $t('dns.records.title') }}
         </div>
-        <FaButton size="sm" @click="openCreate">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('dns.records.create') }}
-        </FaButton>
       </div>
       <YdDataTable
         :columns="recordColumns"
@@ -517,25 +521,25 @@ onMounted(() => {
         :empty-text="$t('dns.records.empty')"
       >
         <template #cell-domain="{ item: r }">
-          <span class="font-mono text-xs">{{ r.domain }}</span>
+          <span class="text-xs font-mono">{{ r.domain }}</span>
         </template>
         <template #cell-type="{ item: r }">
-          <span class="rounded-full px-2 py-0.5 text-xs" :class="typeBadge(r.type)">{{ r.type }}</span>
+          <span class="text-xs px-2 py-0.5 rounded-full" :class="typeBadge(r.type)">{{ r.type }}</span>
         </template>
         <template #cell-target="{ item: r }">
-          <span class="font-mono text-xs">{{ r.target }}</span>
+          <span class="text-xs font-mono">{{ r.target }}</span>
         </template>
         <template #cell-status="{ item: r }">
-          <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
-            <span class="inline-block size-1.5 rounded-full bg-current" :class="r.enabled ? 'animate-pulse' : ''" />
+          <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 items-center" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
+            <span class="rounded-full bg-current size-1.5 inline-block" :class="r.enabled ? 'animate-pulse' : ''" />
             {{ r.enabled ? $t('common.enabled') : $t('common.disabled') }}
           </span>
         </template>
         <template #cell-comment="{ item: r }">
-          <span class="block max-w-48 truncate text-xs text-muted-foreground" :title="r.comment">{{ r.comment || '—' }}</span>
+          <span class="text-xs text-muted-foreground max-w-48 block truncate" :title="r.comment">{{ r.comment || '—' }}</span>
         </template>
         <template #cell-actions="{ item: r }">
-          <div class="flex items-center justify-end gap-1">
+          <div class="flex gap-1 items-center justify-end">
             <FaButton variant="ghost" size="icon-sm" :title="r.enabled ? $t('common.disabled') : $t('common.enabled')" @click="toggle(r)">
               <FaIcon :name="r.enabled ? 'i-lucide:pause' : 'i-lucide:play'" class="text-sm" />
             </FaButton>
@@ -550,22 +554,24 @@ onMounted(() => {
       </YdDataTable>
 
       <!-- 接入指引 -->
-      <div class="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-relaxed text-muted-foreground">
-        <div class="mb-1 font-medium text-foreground">
+      <div class="text-xs text-muted-foreground leading-relaxed mt-4 p-3 border border-amber-500/30 rounded-lg bg-amber-500/5 shrink-0">
+        <div class="text-foreground font-medium mb-1">
           {{ $t('dns.guide.title') }}
         </div>
         <p>{{ $t('dns.guide.p1') }}</p>
         <p>{{ $t('dns.guide.p2') }}</p>
         <p>{{ $t('dns.guide.p3') }}</p>
-        <p class="text-red-600/90">{{ $t('dns.guide.p4') }}</p>
+        <p class="text-red-600/90">
+          {{ $t('dns.guide.p4') }}
+        </p>
       </div>
     </FaPageMain>
 
     <!-- 记录编辑弹窗 -->
     <FaModal v-model="recordModal" :title="editingId ? $t('dns.form.editTitle') : $t('dns.form.createTitle')" :destroy-on-close="true" class="lg:w-[560px]">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('common.type') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('common.type') }}</span>
           <FaSelect
             v-model="form.type"
             :options="[
@@ -576,27 +582,27 @@ onMounted(() => {
             class="flex-1"
           />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('dns.form.domain') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('dns.form.domain') }}</span>
           <FaInput v-model="form.domain" :placeholder="$t('dns.form.domainPh')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('dns.form.target') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('dns.form.target') }}</span>
           <FaInput v-model="form.target" :placeholder="targetPlaceholder" class="flex-1" />
           <FaSelect
             v-if="form.type === 'address' && privateAddrs.length"
             v-model="quickAddr"
             :options="privateAddrs"
             :placeholder="$t('dns.form.quickFill')"
-            class="w-44 shrink-0"
+            class="shrink-0 w-44"
           />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('dns.form.comment') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('dns.form.comment') }}</span>
           <FaInput v-model="form.comment" :placeholder="$t('dns.form.commentPh')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('dns.form.sortStatus') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('dns.form.sortStatus') }}</span>
           <FaInput v-model="form.sort" placeholder="0" class="w-20" />
           <FaButton :variant="form.enabled ? 'default' : 'outline'" size="sm" @click="form.enabled = !form.enabled">
             {{ form.enabled ? $t('common.enabled') : $t('common.disabled') }}
@@ -617,15 +623,15 @@ onMounted(() => {
     <!-- 设置弹窗 -->
     <FaModal v-model="settingsModal" :title="$t('dns.settings.title')" :destroy-on-close="true" class="lg:w-[560px]">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('dns.settings.listenIp') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('dns.settings.listenIp') }}</span>
           <FaInput v-model="settingsForm.listenIp" :placeholder="$t('dns.settings.listenPh')" class="flex-1" />
-          <FaSelect v-if="privateAddrs.length" v-model="quickListen" :options="privateAddrs" :placeholder="$t('dns.form.quickFill')" class="w-44 shrink-0" />
+          <FaSelect v-if="privateAddrs.length" v-model="quickListen" :options="privateAddrs" :placeholder="$t('dns.form.quickFill')" class="shrink-0 w-44" />
         </div>
-        <div class="flex items-start gap-3">
-          <span class="w-24 shrink-0 pt-2 text-sm text-muted-foreground">{{ $t('dns.settings.upstreams') }}</span>
+        <div class="flex gap-3 items-start">
+          <span class="text-sm text-muted-foreground pt-2 shrink-0 w-24">{{ $t('dns.settings.upstreams') }}</span>
           <div class="flex flex-1 flex-col gap-2">
-            <div v-for="(_, i) in settingsForm.upstreams" :key="i" class="flex items-center gap-2">
+            <div v-for="(_, i) in settingsForm.upstreams" :key="i" class="flex gap-2 items-center">
               <FaInput v-model="settingsForm.upstreams[i]" :placeholder="$t('dns.settings.upstreamPh')" class="flex-1" />
               <FaButton variant="ghost" size="icon-sm" :title="$t('common.remove')" @click="settingsForm.upstreams.splice(i, 1)">
                 <FaIcon name="i-lucide:x" class="text-sm" />
@@ -635,27 +641,27 @@ onMounted(() => {
               <FaButton variant="outline" size="sm" :disabled="settingsForm.upstreams.length >= 8" @click="settingsForm.upstreams.push('')">
                 <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('dns.settings.addUpstream') }}
               </FaButton>
-              <span class="ml-2 text-xs text-muted-foreground">{{ $t('dns.settings.upstreamHint') }}</span>
+              <span class="text-xs text-muted-foreground ml-2">{{ $t('dns.settings.upstreamHint') }}</span>
             </div>
           </div>
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('dns.settings.cache') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('dns.settings.cache') }}</span>
           <FaInput v-model="settingsForm.cacheSize" placeholder="1000" class="w-32" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('dns.settings.image') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('dns.settings.image') }}</span>
           <FaInput v-model="settingsForm.image" placeholder="dockurr/dnsmasq:latest" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('dns.align.title') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('dns.align.title') }}</span>
           <FaSwitch v-model="settingsForm.siteAlign" />
           <span class="text-xs text-muted-foreground">{{ $t('dns.settings.alignHint') }}</span>
         </div>
-        <div v-if="settingsForm.siteAlign" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('dns.settings.alignIp') }}</span>
+        <div v-if="settingsForm.siteAlign" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('dns.settings.alignIp') }}</span>
           <FaInput v-model="settingsForm.siteAlignIp" :placeholder="$t('dns.settings.alignPh')" class="flex-1" />
-          <FaSelect v-if="privateAddrs.length" v-model="quickAlign" :options="privateAddrs" :placeholder="$t('dns.form.quickFill')" class="w-44 shrink-0" />
+          <FaSelect v-if="privateAddrs.length" v-model="quickAlign" :options="privateAddrs" :placeholder="$t('dns.form.quickFill')" class="shrink-0 w-44" />
         </div>
         <div class="text-xs text-muted-foreground">
           {{ $t('dns.settings.footerHint') }}
@@ -673,9 +679,9 @@ onMounted(() => {
 
     <!-- 卸载确认弹窗 -->
     <FaModal v-model="undeployModal" :title="$t('dns.undeploy.title')" :destroy-on-close="true" class="lg:w-[460px]">
-      <div class="flex flex-col gap-3 text-sm">
+      <div class="text-sm flex flex-col gap-3">
         <p>{{ $t('dns.undeploy.desc', { node: nodeId }) }}</p>
-        <div class="flex items-center gap-3">
+        <div class="flex gap-3 items-center">
           <FaSwitch v-model="removeFiles" />
           <span class="text-muted-foreground">{{ $t('dns.undeploy.removeFiles') }}</span>
         </div>

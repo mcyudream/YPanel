@@ -16,7 +16,7 @@ export default {
   typeScript: '引用脚本',
   // 页面
   title: '计划任务',
-  description: 'cron 调度 shell 命令（在服务器上经受控通道执行），支持手动触发与执行记录',
+  description: '配置周期、一次性定时和闲时任务，查看最近触发与执行记录。',
   newTask: '新建任务',
   allRecords: '全部执行记录',
   task: '任务',
@@ -93,7 +93,7 @@ export default {
   runTriggered: '已触发执行',
   runFailed: '触发失败',
   execFailed: '执行失败',
-  requireNameCron: '请填写完整：名称 / cron 表达式',
+  requireNameCron: '请填写名称和相应的触发条件',
   requireCommand: '请填写完整：命令',
   requireDbId: '请填写数据库实例 ID',
   requireSiteName: '请填写站点名',

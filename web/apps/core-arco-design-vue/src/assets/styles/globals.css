@@ -74,6 +74,36 @@ body {
   height: 100%;
 }
 
+/* 管理页表格的共同视觉节奏，数据表和页面内只读表格共用。 */
+.yp-page-main-content table {
+  border-spacing: 0;
+  border-collapse: separate;
+}
+
+.yp-page-main-content table thead th {
+  font-weight: 600;
+  color: oklch(var(--muted-foreground));
+  background-color: color-mix(in oklab, oklch(var(--muted)) 60%, transparent);
+  border-bottom: 1px solid oklch(var(--border));
+}
+
+.yp-page-main-content table tbody tr {
+  transition: background-color 0.15s ease;
+}
+
+.yp-page-main-content table tbody tr:hover {
+  background-color: color-mix(in oklab, oklch(var(--muted)) 45%, transparent);
+}
+
+.yp-page-main-content table tbody tr + tr {
+  border-top: 1px solid oklch(var(--border) / 60%);
+}
+
+.yp-page-main-content table th,
+.yp-page-main-content table td {
+  vertical-align: middle;
+}
+
 /* textarea 字体跟随系统 */
 textarea {
   font-family: inherit;
@@ -87,4 +117,3 @@ textarea {
     font-size: 16px;
   }
 }
-

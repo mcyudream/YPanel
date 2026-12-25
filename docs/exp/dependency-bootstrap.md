@@ -15,6 +15,13 @@
 - **规避/解决**：先辨别卡在哪个阶段。仅为本地临时验证、确认同主版本兼容时，可用 `pnpm with current` 执行命令，安装仍使用 frozen-lockfile，不修改 packageManager 或锁文件；ignore-scripts 只用于本次不需运行安装脚本的环境。正式环境仍遵守仓库锁定版本。
 - **来源**：2026-10-30，编排自动更新功能验收，pnpm 本地命令验证。
 
+### Go 容器里的进程取消测试可用同一工具链在宿主机复查
+
+- **现象**　用 Go 镜像运行 agent 全量测试时，GPU 探测超时用例等待了 20 秒，返回 `exec: killing Cmd: permission denied`。
+- **根因**　容器内取消子进程时返回权限错误，测试脚本中的 `sleep` 自然结束后调用才返回。相同的 Go 工具链在宿主机上能够及时取消该子进程。
+- **规避/解决**　在兼容架构的 Linux 宿主机上，将 Go 工具链从镜像解包到临时目录，设置 `GOTOOLCHAIN=local` 再运行测试。复查保持同一 Go 版本和同一份源码。
+- **来源**　2026-12-24，`agent/internal/sysinfo/gpu_test.go` 的 `TestGPUCommandTimeoutAndOutputCap`，容器失败、宿主机全量测试通过。
+
 ### 官方依赖大文件下载缓慢时，手工缓存也必须验证完整性
 
 - **现象**：Go 工具链、SQLite/压缩库模块及 Iconify 大包下载长时间停滞；把临时下载文件 rename 到缓存时还出现跨文件系统错误。

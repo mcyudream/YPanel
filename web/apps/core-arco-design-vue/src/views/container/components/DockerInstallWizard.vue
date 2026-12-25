@@ -7,11 +7,11 @@ import { i18n } from '@/locales'
 
 // M52：Docker/Compose 一键安装向导（预检 → 选源 → 确认 → 执行 → 结果）。
 // 弹窗自含（exp：FaModal 插槽内 defineModel 断链——组件自身持 FaModal，面板随打开重建）。
-const visible = defineModel<boolean>({ default: false })
-
 const emit = defineEmits<{
   (e: 'installed'): void
 }>()
+
+const visible = defineModel<boolean>({ default: false })
 
 const toast = useFaToast()
 
@@ -29,7 +29,7 @@ const dryRun = ref<InstallDryRunResp | null>(null)
 
 const installing = ref(false)
 const taskId = ref(0)
-const taskStatus = ref<'running' | 'success' | 'failed'>('running')
+const taskStatus = ref<'running' | 'success' | 'failed' | 'canceled'>('running')
 const taskLog = ref('')
 const taskError = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -199,73 +199,77 @@ function matrixOk(v: boolean | undefined) {
     <div class="flex flex-col gap-4">
       <!-- ① 预检 -->
       <div v-if="phase === 'precheck'">
-        <div v-if="prechecking" class="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-          <FaIcon name="i-lucide:loader-circle" class="animate-spin text-lg" />
+        <div v-if="prechecking" class="text-sm text-muted-foreground py-10 flex gap-2 items-center justify-center">
+          <FaIcon name="i-lucide:loader-circle" class="text-lg animate-spin" />
           {{ $t('container.install.prechecking') }}
         </div>
         <template v-else-if="pk">
-          <div class="overflow-hidden rounded-md border text-sm">
-            <div class="flex items-center justify-between border-b bg-muted/40 px-3 py-2">
+          <div class="text-sm border rounded-md overflow-hidden">
+            <div class="px-3 py-2 border-b bg-muted/40 flex items-center justify-between">
               <span class="font-medium">{{ pk.prettyName || pk.distro || '—' }}</span>
-              <span class="font-mono text-xs text-muted-foreground">{{ pk.arch }} / {{ pk.distro }} {{ pk.version }}</span>
+              <span class="text-xs text-muted-foreground font-mono">{{ pk.arch }} / {{ pk.distro }} {{ pk.version }}</span>
             </div>
-            <div class="grid grid-cols-1 gap-x-4 gap-y-1 px-3 py-2 text-xs sm:grid-cols-2">
-              <div class="flex items-center gap-1">
+            <div class="text-xs px-3 py-2 gap-x-4 gap-y-1 grid grid-cols-1 sm:grid-cols-2">
+              <div class="flex gap-1 items-center">
                 <span class="text-muted-foreground">systemd</span>
                 <FaIcon :name="pk.systemd ? 'i-lucide:check' : 'i-lucide:x'" :class="pk.systemd ? 'text-emerald-500' : 'text-red-500'" />
               </div>
-              <div class="flex items-center gap-1">
+              <div class="flex gap-1 items-center">
                 <span class="text-muted-foreground">Docker</span>
                 <FaIcon :name="matrixOk(pk.dockerInstalled) === 'ok' ? 'i-lucide:check' : 'i-lucide:x'" :class="pk.dockerInstalled ? 'text-emerald-500' : 'text-muted-foreground'" />
-                <span v-if="pk.dockerVersion" class="truncate font-mono text-[11px] text-muted-foreground">{{ pk.dockerVersion }}</span>
+                <span v-if="pk.dockerVersion" class="text-[11px] text-muted-foreground font-mono truncate">{{ pk.dockerVersion }}</span>
               </div>
-              <div class="flex items-center gap-1">
+              <div class="flex gap-1 items-center">
                 <span class="text-muted-foreground">{{ $t('container.install.composePlugin') }}</span>
                 <FaIcon :name="matrixOk(pk.composeInstalled) === 'ok' ? 'i-lucide:check' : 'i-lucide:x'" :class="pk.composeInstalled ? 'text-emerald-500' : 'text-muted-foreground'" />
-                <span v-if="pk.composeVersion" class="truncate font-mono text-[11px] text-muted-foreground">{{ pk.composeVersion }}</span>
+                <span v-if="pk.composeVersion" class="text-[11px] text-muted-foreground font-mono truncate">{{ pk.composeVersion }}</span>
               </div>
-              <div class="flex items-center gap-1">
+              <div class="flex gap-1 items-center">
                 <span class="text-muted-foreground">{{ $t('container.install.dockerService') }}</span>
                 <span :class="pk.dockerRunning ? 'text-emerald-600' : 'text-muted-foreground'">{{ pk.dockerRunning ? $t('container.install.running') : $t('container.install.stopped') }}</span>
               </div>
             </div>
           </div>
-          <div v-if="!pk.supported" class="mt-3 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-600 dark:border-red-800 dark:bg-red-950/30 dark:text-red-400">
+          <div v-if="!pk.supported" class="text-sm text-red-600 mt-3 p-3 border border-red-300 rounded-md bg-red-50 dark:text-red-400 dark:border-red-800 dark:bg-red-950/30">
             <FaIcon name="i-lucide:circle-x" class="mr-1" /> {{ pk.reason }}
           </div>
-          <div v-else-if="pk.action === 'none'" class="mt-3 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400">
+          <div v-else-if="pk.action === 'none'" class="text-sm text-emerald-700 mt-3 p-3 border border-emerald-300 rounded-md bg-emerald-50 dark:text-emerald-400 dark:border-emerald-800 dark:bg-emerald-950/30">
             <FaIcon name="i-lucide:circle-check" class="mr-1" /> {{ $t('container.install.allReady') }}
           </div>
-          <div v-else class="mt-3 rounded-md border border-sky-300 bg-sky-50 p-3 text-sm text-sky-700 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-400">
+          <div v-else class="text-sm text-sky-700 mt-3 p-3 border border-sky-300 rounded-md bg-sky-50 dark:text-sky-400 dark:border-sky-800 dark:bg-sky-950/30">
             <FaIcon name="i-lucide:info" class="mr-1" />
             {{ pk.action === 'full' ? $t('container.install.pathFull') : $t('container.install.pathComposeOnly') }}
-            <div v-if="pk.note" class="mt-1 text-xs opacity-80">{{ pk.note }}</div>
+            <div v-if="pk.note" class="text-xs mt-1 opacity-80">
+              {{ pk.note }}
+            </div>
           </div>
         </template>
       </div>
 
       <!-- ② 选源 -->
       <div v-else-if="phase === 'source'">
-        <p class="text-xs text-muted-foreground">{{ $t('container.install.sourceHint') }}</p>
-        <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <p class="text-xs text-muted-foreground">
+          {{ $t('container.install.sourceHint') }}
+        </p>
+        <div class="mt-2 gap-2 grid grid-cols-1 sm:grid-cols-2">
           <button
             v-for="s in SOURCES" :key="s.key"
-            class="flex flex-col items-start rounded-md border p-3 text-left transition-colors hover:bg-accent/40"
+            class="p-3 text-left border rounded-md flex flex-col transition-colors items-start hover:bg-accent/40"
             :class="source === s.key ? 'border-primary bg-primary/5 ring-1 ring-primary' : ''"
             @click="source = s.key; sourceTest = null"
           >
-            <span class="flex items-center gap-1.5 text-sm font-medium">
+            <span class="text-sm font-medium flex gap-1.5 items-center">
               {{ $t(s.labelKey) }}
-              <span v-if="s.key !== 'official'" class="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-600">{{ $t('container.install.domestic') }}</span>
+              <span v-if="s.key !== 'official'" class="text-[10px] text-emerald-600 px-1.5 py-0.5 rounded-full bg-emerald-500/10">{{ $t('container.install.domestic') }}</span>
             </span>
-            <span class="mt-0.5 font-mono text-[11px] text-muted-foreground">{{ s.key === 'official' ? 'download.docker.com' : `mirrors.*` }}</span>
+            <span class="text-[11px] text-muted-foreground font-mono mt-0.5">{{ s.key === 'official' ? 'download.docker.com' : `mirrors.*` }}</span>
           </button>
         </div>
-        <div class="mt-3 flex items-center gap-2">
+        <div class="mt-3 flex gap-2 items-center">
           <FaButton variant="outline" size="sm" :loading="sourceTesting" @click="doTest">
             <FaIcon name="i-lucide:plug-zap" class="mr-1" /> {{ $t('container.install.testConn') }}
           </FaButton>
-          <span v-if="sourceTest" class="truncate text-xs" :class="sourceTest.ok ? 'text-emerald-600' : 'text-red-500'" :title="sourceTest.detail || sourceTest.url">
+          <span v-if="sourceTest" class="text-xs truncate" :class="sourceTest.ok ? 'text-emerald-600' : 'text-red-500'" :title="sourceTest.detail || sourceTest.url">
             {{ sourceTest.ok ? $t('container.install.connOk') : sourceTest.detail || $t('container.install.connFail', { status: sourceTest.status }) }}
           </span>
         </div>
@@ -273,40 +277,44 @@ function matrixOk(v: boolean | undefined) {
 
       <!-- ③ 确认（dryRun 步骤清单 + 可选加速器） -->
       <div v-else-if="phase === 'confirm'">
-        <div v-if="dryRunning" class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-          <FaIcon name="i-lucide:loader-circle" class="animate-spin text-lg" /> {{ $t('container.install.generating') }}
+        <div v-if="dryRunning" class="text-sm text-muted-foreground py-8 flex gap-2 items-center justify-center">
+          <FaIcon name="i-lucide:loader-circle" class="text-lg animate-spin" /> {{ $t('container.install.generating') }}
         </div>
         <template v-else-if="dryRun">
-          <div class="flex items-center gap-2 text-sm">
+          <div class="text-sm flex gap-2 items-center">
             <span class="font-medium">{{ $t('container.install.stepsTitle') }}</span>
-            <span class="rounded-full px-2 py-0.5 text-xs" :class="dryRun.syntaxOk ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-500'">
+            <span class="text-xs px-2 py-0.5 rounded-full" :class="dryRun.syntaxOk ? 'bg-emerald-500/10 text-emerald-600' : 'bg-red-500/10 text-red-500'">
               {{ dryRun.syntaxOk ? $t('container.install.syntaxOk') : $t('container.install.syntaxBad') }}
             </span>
             <span class="text-xs text-muted-foreground">{{ $t('container.install.stepsCount', { n: installSteps.length }) }}</span>
           </div>
           <ol class="mt-2 space-y-1.5">
-            <li v-for="(st, i) in installSteps" :key="i" class="rounded-md border px-3 py-1.5 text-sm">
-              <span class="mr-2 font-mono text-xs text-muted-foreground">{{ i + 1 }}.</span>{{ st.name }}
+            <li v-for="(st, i) in installSteps" :key="i" class="text-sm px-3 py-1.5 border rounded-md">
+              <span class="text-xs text-muted-foreground font-mono mr-2">{{ i + 1 }}.</span>{{ st.name }}
               <details class="mt-1">
-                <summary class="cursor-pointer select-none text-[11px] text-muted-foreground">{{ $t('container.install.showCmd') }}</summary>
-                <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted/50 p-2 font-mono text-[11px]">{{ st.cmd }}</pre>
+                <summary class="text-[11px] text-muted-foreground cursor-pointer select-none">
+                  {{ $t('container.install.showCmd') }}
+                </summary>
+                <pre class="text-[11px] font-mono mt-1 p-2 rounded bg-muted/50 max-h-40 whitespace-pre-wrap overflow-auto">{{ st.cmd }}</pre>
               </details>
             </li>
           </ol>
-          <div class="mt-3 rounded-md border p-3">
-            <label class="flex items-center gap-2 text-sm">
-              <input v-model="withMirror" type="checkbox" class="accent-(--primary)">
+          <div class="mt-3 p-3 border rounded-md">
+            <label class="text-sm flex gap-2 items-center">
+              <input v-model="withMirror" type="checkbox" class="accent---primary">
               {{ $t('container.install.mirrorOpt') }}
             </label>
             <div v-if="withMirror" class="mt-2 flex flex-col gap-2">
-              <div class="flex flex-wrap gap-3 text-xs">
-                <label v-for="m in PRESET_MIRRORS" :key="m.url" class="flex items-center gap-1">
-                  <input v-model="checkedMirrors" type="checkbox" :value="m.url" class="accent-(--primary)">
-                  {{ m.label }} <span class="font-mono text-muted-foreground">{{ m.url }}</span>
+              <div class="text-xs flex flex-wrap gap-3">
+                <label v-for="m in PRESET_MIRRORS" :key="m.url" class="flex gap-1 items-center">
+                  <input v-model="checkedMirrors" type="checkbox" :value="m.url" class="accent---primary">
+                  {{ m.label }} <span class="text-muted-foreground font-mono">{{ m.url }}</span>
                 </label>
               </div>
-              <FaInput v-model="customMirror" :placeholder="$t('container.install.mirrorCustomPh')" class="w-full text-xs" />
-              <p class="text-[11px] text-muted-foreground">{{ $t('container.install.mirrorHint') }}</p>
+              <FaInput v-model="customMirror" :placeholder="$t('container.install.mirrorCustomPh')" class="text-xs w-full" />
+              <p class="text-[11px] text-muted-foreground">
+                {{ $t('container.install.mirrorHint') }}
+              </p>
             </div>
           </div>
         </template>
@@ -314,26 +322,34 @@ function matrixOk(v: boolean | undefined) {
 
       <!-- ④ 执行 -->
       <div v-else-if="phase === 'running'">
-        <div v-if="taskStatus === 'failed'" class="mb-3 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-600 dark:border-red-800 dark:bg-red-950/30 dark:text-red-400">
-          <FaIcon name="i-lucide:circle-x" class="mr-1" /> {{ $t('container.install.installFailed') }}
-          <div v-if="taskError" class="mt-1 font-mono text-xs opacity-90">{{ taskError }}</div>
+        <div v-if="taskStatus === 'failed' || taskStatus === 'canceled'" class="text-sm mb-3 p-3 border rounded-md" :class="taskStatus === 'canceled' ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-400' : 'border-red-300 bg-red-50 text-red-600 dark:border-red-800 dark:bg-red-950/30 dark:text-red-400'">
+          <FaIcon :name="taskStatus === 'canceled' ? 'i-lucide:circle-stop' : 'i-lucide:circle-x'" class="mr-1" /> {{ taskStatus === 'canceled' ? $t('layout.taskStatus.canceled') : $t('container.install.installFailed') }}
+          <div v-if="taskError" class="text-xs font-mono mt-1 opacity-90">
+            {{ taskError }}
+          </div>
         </div>
         <YdLogViewer :logs="taskLog" height="320px" />
       </div>
 
       <!-- ⑤ 结果 -->
-      <div v-else-if="phase === 'done'" class="flex flex-col items-center gap-2 py-6">
+      <div v-else-if="phase === 'done'" class="py-6 flex flex-col gap-2 items-center">
         <FaIcon name="i-lucide:circle-check" class="text-3xl text-emerald-500" />
-        <p class="text-sm font-medium">{{ $t('container.install.installDone') }}</p>
-        <p class="text-xs text-muted-foreground">{{ $t('container.install.installDoneHint') }}</p>
+        <p class="text-sm font-medium">
+          {{ $t('container.install.installDone') }}
+        </p>
+        <p class="text-xs text-muted-foreground">
+          {{ $t('container.install.installDoneHint') }}
+        </p>
       </div>
     </div>
 
     <template #footer>
       <div class="flex w-full items-center">
-        <div class="ml-auto flex items-center gap-2">
+        <div class="ml-auto flex gap-2 items-center">
           <template v-if="phase === 'precheck'">
-            <FaButton variant="outline" @click="visible = false">{{ $t('common.close') }}</FaButton>
+            <FaButton variant="outline" @click="visible = false">
+              {{ $t('common.close') }}
+            </FaButton>
             <FaButton v-if="pk?.supported && pk?.action !== 'none'" @click="phase = 'source'">
               {{ $t('container.install.next') }} <FaIcon name="i-lucide:chevron-right" class="ml-1" />
             </FaButton>
@@ -342,7 +358,9 @@ function matrixOk(v: boolean | undefined) {
             <FaButton variant="outline" @click="phase = 'precheck'">
               <FaIcon name="i-lucide:chevron-left" class="mr-1" /> {{ $t('container.install.prev') }}
             </FaButton>
-            <FaButton @click="phase = 'confirm'; doDryRun()">{{ $t('container.install.next') }}</FaButton>
+            <FaButton @click="phase = 'confirm'; doDryRun()">
+              {{ $t('container.install.next') }}
+            </FaButton>
           </template>
           <template v-else-if="phase === 'confirm'">
             <FaButton variant="outline" :disabled="dryRunning" @click="phase = 'source'">
@@ -356,10 +374,14 @@ function matrixOk(v: boolean | undefined) {
             <FaButton v-if="taskStatus === 'failed'" variant="outline" @click="phase = 'source'">
               {{ $t('container.install.retry') }}
             </FaButton>
-            <FaButton v-if="taskStatus !== 'running'" @click="visible = false">{{ $t('common.close') }}</FaButton>
+            <FaButton v-if="taskStatus !== 'running'" @click="visible = false">
+              {{ $t('common.close') }}
+            </FaButton>
           </template>
           <template v-else-if="phase === 'done'">
-            <FaButton @click="visible = false">{{ $t('container.install.done') }}</FaButton>
+            <FaButton @click="visible = false">
+              {{ $t('container.install.done') }}
+            </FaButton>
           </template>
         </div>
       </div>

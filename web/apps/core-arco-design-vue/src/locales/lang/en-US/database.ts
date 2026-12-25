@@ -2,8 +2,18 @@
 export default {
   // Title & empty state
   title: 'Databases',
-  description: 'MySQL / PostgreSQL / Redis / MongoDB instances: containerized install, database & user management, backup & restore',
-  empty: 'No database instances yet. Click "Create Instance" in the top right',
+  description: 'Manage database instances, connections, and backups, or open the workbench to browse data.',
+  empty: 'No database instances yet',
+  filteredEmpty: 'No instances match these filters',
+  filterPlaceholder: 'Search by name, engine, or host',
+  filterAllTypes: 'All engines',
+  filterAllStatus: 'All statuses',
+  stats: {
+    total: 'Total instances',
+    running: 'Running locally',
+    managed: 'Managed containers',
+    external: 'External instances',
+  },
   panelTitle: 'Manage {name}',
   adoptHint: 'Credentials and port are parsed from app parameters, then verified via direct connection',
 
@@ -42,7 +52,8 @@ export default {
     external: 'Connect External',
     create: 'Create Instance',
     adopt: 'Adopt',
-    manage: 'Manage',
+    manage: 'Manage instance',
+    openWorkbench: 'Open workbench',
     release: 'Release',
     query: 'Query',
     changePwd: 'Password',

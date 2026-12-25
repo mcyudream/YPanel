@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { HostNodeState, HostNodeStatus, HostRecord } from '@/api/modules/hosts'
-import apiHosts from '@/api/modules/hosts'
-import YdDataTable from '@/components/YdDataTable/index.vue'
+import type { NodeItem } from '@/api/modules/node'
 import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
-import nodeApi, { type NodeItem } from '@/api/modules/node'
+import apiHosts from '@/api/modules/hosts'
+import nodeApi from '@/api/modules/node'
+import YdDataTable from '@/components/YdDataTable/index.vue'
+import YdTableToolbar from '@/components/YdTableToolbar/index.vue'
 import { i18n, tr } from '@/locales'
 
 defineOptions({
@@ -260,32 +262,23 @@ onMounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="book-user" :size="24" />
-          <span>Hosts</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('hosts.desc') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton variant="outline" size="sm" :loading="loading" @click="load">
-          <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
-        </FaButton>
-        <FaButton size="sm" @click="openApply">
-          <FaIcon name="i-lucide:send" class="mr-1" /> {{ $t('hosts.applyToNodes') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openCreate">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('hosts.createRecord') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar>
+        <template #actions>
+          <FaButton variant="outline" size="sm" :loading="loading" @click="load">
+            <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
+          </FaButton>
+          <FaButton size="sm" @click="openApply">
+            <FaIcon name="i-lucide:send" class="mr-1" /> {{ $t('hosts.applyToNodes') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('hosts.createRecord') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+
       <!-- 托管节点状态 -->
-      <div class="rounded-lg border p-3">
+      <div class="p-3 border rounded-lg shrink-0">
         <div class="mb-2 flex items-center justify-between">
           <div class="text-sm font-medium">
             {{ $t('hosts.managedNodes') }}
@@ -301,11 +294,11 @@ onMounted(() => {
           <div
             v-for="st in statuses"
             :key="st.nodeId"
-            class="flex items-center gap-2 rounded-full border px-3 py-1 text-xs"
+            class="text-xs px-3 py-1 border rounded-full flex gap-2 items-center"
             :title="st.message || ''"
           >
             <span class="font-medium">{{ nodeName(st.nodeId) }}</span>
-            <span class="rounded-full px-2 py-0.5" :class="stateCls[st.state]">{{ tr(`hosts.state.${st.state}`, st.state) }}</span>
+            <span class="px-2 py-0.5 rounded-full" :class="stateCls[st.state]">{{ tr(`hosts.state.${st.state}`, st.state) }}</span>
             <button
               v-if="st.state !== 'match' && st.state !== 'offline'"
               class="text-blue-600 hover:underline"
@@ -329,22 +322,22 @@ onMounted(() => {
         :empty-text="$t('hosts.noRecords')"
       >
         <template #cell-ip="{ item: r }">
-          <span class="font-mono text-xs">{{ r.ip }}</span>
+          <span class="text-xs font-mono">{{ r.ip }}</span>
         </template>
         <template #cell-hostnames="{ item: r }">
-          <span class="font-mono text-xs">{{ r.hostnames }}</span>
+          <span class="text-xs font-mono">{{ r.hostnames }}</span>
         </template>
         <template #cell-status="{ item: r }">
-          <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
-            <span class="inline-block size-1.5 rounded-full bg-current" :class="r.enabled ? 'animate-pulse' : ''" />
+          <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 items-center" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
+            <span class="rounded-full bg-current size-1.5 inline-block" :class="r.enabled ? 'animate-pulse' : ''" />
             {{ r.enabled ? $t('common.enabled') : $t('common.disabled') }}
           </span>
         </template>
         <template #cell-comment="{ item: r }">
-          <span class="block max-w-48 truncate text-xs text-muted-foreground" :title="r.comment">{{ r.comment || '—' }}</span>
+          <span class="text-xs text-muted-foreground max-w-48 block truncate" :title="r.comment">{{ r.comment || '—' }}</span>
         </template>
         <template #cell-actions="{ item: r }">
-          <div class="flex items-center justify-end gap-1">
+          <div class="flex gap-1 items-center justify-end">
             <FaButton variant="ghost" size="icon-sm" :title="r.enabled ? $t('common.disabled') : $t('common.enabled')" @click="toggle(r)">
               <FaIcon :name="r.enabled ? 'i-lucide:pause' : 'i-lucide:play'" class="text-sm" />
             </FaButton>
@@ -357,7 +350,7 @@ onMounted(() => {
           </div>
         </template>
       </YdDataTable>
-      <div class="mt-3 text-xs text-muted-foreground">
+      <div class="text-xs text-muted-foreground mt-3 shrink-0">
         {{ $t('hosts.footNote') }}
       </div>
     </FaPageMain>
@@ -365,23 +358,23 @@ onMounted(() => {
     <!-- 记录编辑弹窗 -->
     <FaModal v-model="recordModal" :title="editingId ? $t('hosts.editRecord') : $t('hosts.createRecord')" :destroy-on-close="true" class="lg:w-[560px]">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">IP</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">IP</span>
           <FaInput v-model="form.ip" :placeholder="$t('hosts.ipPlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-start gap-3">
-          <span class="w-20 shrink-0 pt-2 text-sm text-muted-foreground">{{ $t('hosts.hostnameCol') }}</span>
+        <div class="flex gap-3 items-start">
+          <span class="text-sm text-muted-foreground pt-2 shrink-0 w-20">{{ $t('hosts.hostnameCol') }}</span>
           <div class="flex flex-1 flex-col gap-1">
             <FaInput v-model="form.hostnames" :placeholder="$t('hosts.hostnamesPlaceholder')" class="flex-1" />
             <span class="text-xs text-muted-foreground">{{ $t('hosts.hostnamesHint') }}</span>
           </div>
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('common.remark') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('common.remark') }}</span>
           <FaInput v-model="form.comment" :placeholder="$t('hosts.optional')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('hosts.sortStatus') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('hosts.sortStatus') }}</span>
           <FaInput v-model="form.sort" placeholder="0" class="w-20" />
           <FaButton :variant="form.enabled ? 'default' : 'outline'" size="sm" @click="form.enabled = !form.enabled">
             {{ form.enabled ? $t('common.enabled') : $t('common.disabled') }}

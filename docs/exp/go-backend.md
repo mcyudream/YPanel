@@ -438,3 +438,25 @@
 - **根因**：嵌入 `bytes.Buffer` 还会提升 `ReadFrom`。`exec` 的 I/O 拷贝可选择 `io.ReaderFrom` 快路径，绕开自定义 `Write`。
 - **规避/解决**：将 `bytes.Buffer` 改为具名字段，仅暴露有限幅的 `Write`；用真实本地子进程验证超长输出和超时。外部 GPU 工具用独立采样协程，失败仍保留 sysfs 设备和可读指标；指标字段用可选值区分真实零值和缺失。
 - **来源**：2026-12-22，`agent/internal/sysinfo/{gpu,gpu_test}.go`，子进程超时和超长输出回归。
+
+### `mysql.Config` 的布尔零值会覆盖驱动的认证默认值
+
+- **现象**　YPanel 连接使用 `mysql_native_password` 的 MySQL 账号时，驱动返回 `this user requires mysql native password authentication`。
+- **根因**　`mysql.NewConfig()` 默认允许此认证插件。直接构造 `mysql.Config` 时，省略 `AllowNativePasswords` 会得到 `false`，`FormatDSN()` 将它序列化进 DSN，驱动随后按该显式值拒绝认证。
+- **规避/解决**　用 `mysql.NewConfig()` 初始化需要驱动默认值的配置，或在保留其他连接选项时明确设置目标字段。通过项目实际的连接入口验证不同认证插件。
+- **来源**　2026-12-24，`core/internal/dbdriver/mysql.go` 与 `go-sql-driver/mysql` v1.10.1 源码对照。
+- **验证**　在隔离 MySQL 8.4.13 中同时创建两类测试账号，实测外部实例纳管、DB Admin 表浏览和错误密码拒绝。测试容器的初始化多次停在服务监听前，改用解包到临时目录的 Ubuntu 官方 MySQL 服务端与依赖完成实测。服务仅监听回环地址，数据目录和 Unix socket 均独立。
+
+### 一次性计划需要在同一笔事务内领取并写入运行记录
+
+- **现象**　只装载内存计时器时，面板停机或执行到一半重启后，无法区分等待触发、已经执行和停机错过。
+- **根因**　计时器只负责唤醒。领取与执行记录分开写会留下部分完成状态。SQLite WAL 中先读取再升级写事务时，并发写入也会使读取快照失效。
+- **规避/解决**　先带条件更新计划行，再在同一事务内创建运行记录。后台按已领取的定义执行。启动时将未结束的记录标为中断，将停机时错过的一次性任务标为已错过。闲时触发另存本段空闲的触发标记，直到采样再次观察到负载超出阈值。
+- **来源**　2026-12-24，计划任务与全局工作流，`core/internal/service/cron.go`、`automation_schedule.go` 和 `automation_test.go`。
+
+### 带时区偏移的监控采样要按实际时间排序
+
+- **现象**　夏令时回拨时，本机 CPU 和内存持续低于阈值，闲时任务却一直等待。
+- **根因**　SQLite 驱动保存的时间文本含本地时区偏移。回拨后的 01:00 排在回拨前的 01:59 之前，按文本排序和查找范围都会错判新采样。
+- **规避/解决**　先用包含时区偏移余量的索引范围筛选，再用 SQLite 的 `julianday` 按实际时刻过滤并排序。用回拨前后的连续采样覆盖触发和重新进入闲时。
+- **来源**　2026-12-24，`core/internal/service/automation_schedule.go` 和 `automation_test.go`。

@@ -40,6 +40,20 @@ func (a *TaskAPI) Get(c *gin.Context) {
 	respOK(c, row)
 }
 
+// Cancel POST /api/v1/tasks/:id/cancel
+func (a *TaskAPI) Cancel(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		respErr(c, errBadRequest("任务 ID 不合法"))
+		return
+	}
+	if err := a.Tasks.Cancel(uint(id)); err != nil {
+		respErr(c, err)
+		return
+	}
+	respOK(c, struct{}{})
+}
+
 // Delete DELETE /api/v1/tasks/:id
 func (a *TaskAPI) Delete(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)

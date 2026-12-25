@@ -5,7 +5,7 @@ export interface AppTask {
   type: string // store-install / store-uninstall / image-pull
   title: string
   ref: string
-  status: 'running' | 'success' | 'failed'
+  status: 'running' | 'success' | 'failed' | 'canceled'
   logText: string
   error: string
   createdAt: string
@@ -27,6 +27,7 @@ export const taskApi = {
     const res = await api.get(`api/v1/tasks/${id}`, { silent: true, signal })
     return res.data as AppTask
   },
+  cancel: (id: number) => api.post(`api/v1/tasks/${id}/cancel`),
   remove: (id: number) => api.delete(`api/v1/tasks/${id}`),
   clear: async () => {
     const res = await api.delete('api/v1/tasks')

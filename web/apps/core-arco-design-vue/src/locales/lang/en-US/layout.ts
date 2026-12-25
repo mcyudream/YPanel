@@ -2,6 +2,7 @@
 export default {
   app: {
     taskFailed: 'Task failed',
+    taskCanceled: 'Task canceled',
     taskDone: 'Task completed',
     newNotification: 'New notification',
   },
@@ -14,6 +15,9 @@ export default {
     createdAt: 'Created',
     empty: 'No tasks yet. App installs, image pulls and similar operations will be logged here.',
     log: 'Log',
+    cancelTitle: 'Cancel running task',
+    cancelConfirm: 'Cancel "{name}"? Running system commands will receive an interrupt signal.',
+    cancelFailed: 'Failed to cancel task',
     loadFailed: 'Failed to load tasks',
     deleteTitle: 'Delete task record',
     deleteConfirm: 'Delete the record of "{name}"?',
@@ -47,6 +51,7 @@ export default {
     running: 'Running',
     success: 'Success',
     failed: 'Failed',
+    canceled: 'Canceled',
   },
   notification: {
     center: 'Notifications',

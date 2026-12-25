@@ -12,7 +12,6 @@ defineOptions({
 })
 
 const props = withDefaults(defineProps<{ showTrigger?: boolean }>(), { showTrigger: true })
-const appSettingsStore = useAppSettingsStore()
 const taskCenter = useTaskCenterStore()
 // 任务中心是全局浮层，不能跟着桌面当前聚焦窗口切换挂载位置。
 provide('fa:modal-container', undefined)
@@ -39,6 +38,7 @@ const STATUS_CLS: Record<string, string> = {
   running: 'bg-blue-500/10 text-blue-600',
   success: 'bg-emerald-500/10 text-emerald-600',
   failed: 'bg-red-500/10 text-red-600',
+  canceled: 'bg-amber-500/10 text-amber-600',
 }
 
 function statusLabel(v: string) {
@@ -59,7 +59,8 @@ async function loadList() {
     const out = await taskApi.list({ status: statusFilter.value, page: page.value, pageSize: size.value })
     items.value = out.items
     total.value = out.total
-    running.value = items.value.filter(i => i.status === 'running').length
+    // 角标必须按全部运行中任务统计，不能从当前分页结果推算。
+    void refreshBadge()
   }
   finally {
     listLoading.value = false
@@ -156,6 +157,30 @@ function removeTask(t: { id: number, title: string }) {
   })
 }
 
+function cancelTask(t: { id: number, title: string }) {
+  const modal = useFaModal()
+  modal.confirm({
+    title: i18n.global.t('layout.taskCenter.cancelTitle'),
+    content: i18n.global.t('layout.taskCenter.cancelConfirm', { name: t.title }),
+    onConfirm: async () => {
+      try {
+        await taskApi.cancel(t.id)
+        if (activeTask.value?.id === t.id) {
+          stopLogPolling()
+          await refreshLog(t.id)
+        }
+        else {
+          await loadList()
+        }
+        void refreshBadge()
+      }
+      catch (e: any) {
+        useFaToast().error(i18n.global.t('layout.taskCenter.cancelFailed'), { description: e?.message })
+      }
+    },
+  })
+}
+
 async function clearFinished() {
   try {
     const out = await taskApi.clear()
@@ -230,7 +255,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex items-center">
-    <FaButton v-if="showTrigger && appSettingsStore.mode === 'pc'" variant="ghost" size="icon-sm" :title="$t('layout.taskCenter.title')" class="relative!" @click="taskCenter.open()">
+    <FaButton v-if="showTrigger" variant="ghost" size="icon-sm" :title="$t('layout.taskCenter.title')" class="relative!" @click="taskCenter.open()">
       <FaIcon name="i-lucide:list-checks" class="size-4" />
       <span
         v-if="running > 0"
@@ -255,6 +280,7 @@ onBeforeUnmount(() => {
               { label: $t('layout.taskStatus.running'), value: 'running' },
               { label: $t('layout.taskStatus.success'), value: 'success' },
               { label: $t('layout.taskStatus.failed'), value: 'failed' },
+              { label: $t('layout.taskStatus.canceled'), value: 'canceled' },
             ]"
           />
           <span class="text-xs text-muted-foreground ml-auto">{{ $t('common.total', { n: total }) }}</span>
@@ -309,6 +335,9 @@ onBeforeUnmount(() => {
                       <span v-if="t.status === 'running'" class="ml-1 rounded-full bg-blue-500 size-1.5 inline-block animate-pulse" />
                       <span v-else-if="t.status === 'failed'" class="ml-1 rounded-full bg-red-500 size-1.5 inline-block" />
                     </FaButton>
+                    <FaButton v-if="t.status === 'running'" size="sm" variant="ghost" class="text-amber-600!" @click="cancelTask(t)">
+                      {{ $t('common.cancel') }}
+                    </FaButton>
                     <FaButton v-if="t.status !== 'running'" size="sm" variant="ghost" class="text-red-500!" @click="removeTask(t)">
                       {{ $t('common.delete') }}
                     </FaButton>
@@ -342,6 +371,9 @@ onBeforeUnmount(() => {
           <span v-if="activeTask.status === 'running'" class="text-xs text-blue-500 inline-flex gap-1 items-center">
             <span class="rounded-full bg-blue-500 size-1.5 inline-block animate-pulse" /> {{ $t('layout.taskCenter.live') }}
           </span>
+          <FaButton v-if="activeTask.status === 'running'" variant="outline" size="sm" class="text-amber-600!" @click="cancelTask(activeTask)">
+            {{ $t('common.cancel') }}
+          </FaButton>
         </div>
         <div v-if="activeTask.error" class="text-xs text-red-500 p-2 border border-red-500/30 rounded-md bg-red-500/5">
           {{ activeTask.error }}

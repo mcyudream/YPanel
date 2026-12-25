@@ -2,6 +2,7 @@
 export default {
   app: {
     taskFailed: '任务失败',
+    taskCanceled: '任务已取消',
     taskDone: '任务完成',
     newNotification: '新通知',
   },
@@ -14,6 +15,9 @@ export default {
     createdAt: '创建时间',
     empty: '暂无任务（商店安装 / 镜像拉取等操作会记录在这里）',
     log: '日志',
+    cancelTitle: '取消运行中的任务',
+    cancelConfirm: '确认取消「{name}」？正在执行的系统命令会收到中断信号。',
+    cancelFailed: '取消任务失败',
     loadFailed: '任务读取失败',
     deleteTitle: '删除任务记录',
     deleteConfirm: '确认删除「{name}」的记录？',
@@ -47,6 +51,7 @@ export default {
     running: '运行中',
     success: '成功',
     failed: '失败',
+    canceled: '已取消',
   },
   notification: {
     center: '通知中心',

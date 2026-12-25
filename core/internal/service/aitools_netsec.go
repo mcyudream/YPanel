@@ -3,12 +3,11 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/shared/dto"
 )
 
 // aiToolsNetSec 网络安全工具集。
@@ -16,8 +15,8 @@ func (s *AIService) aiToolsNetSec(ctx context.Context) []aiToolDef {
 	return []aiToolDef{
 		{
 			Name: "get_network_security", Module: aiModNetSec, Risk: aiRiskRead,
-			Desc: "聚合查询网络安全配置：防火墙状态与放行规则、NAT 转发规则、Hosts 解析记录、内网 DNS 记录。input 传 {}。",
-			Parameters: schObj(map[string]any{"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),}),
+			Desc:       "聚合查询网络安全配置：防火墙状态与放行规则、NAT 转发规则、Hosts 解析记录、内网 DNS 记录。input 传 {}。",
+			Parameters: schObj(map[string]any{"node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）")}),
 			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Node string `json:"node"`
@@ -43,11 +42,11 @@ func (s *AIService) aiToolsNetSec(ctx context.Context) []aiToolDef {
 					out["natRules"] = rules
 				}
 				if hrs, err := s.hosts.ListRecords(); err == nil {
-				out["hostsRecords"] = hrs
-			}
+					out["hostsRecords"] = hrs
+				}
 				if drs, err := s.dns.ListRecords(); err == nil {
-				out["dnsRecords"] = drs
-			}
+					out["dnsRecords"] = drs
+				}
 				return toolOut(out)
 			},
 		},
@@ -81,8 +80,8 @@ func (s *AIService) aiToolsNetSec(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "firewall_rule_remove", Module: aiModNetSec, Risk: aiRiskDanger,
-			Desc: "删除防火墙放行规则（编号见 get_network_security，误删可能锁死访问，会先向用户确认）。input JSON：{\"number\":规则编号}",
-			Parameters: schObj(map[string]any{"number": schInt("规则编号"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）"),}, "number", "node"),
+			Desc:       "删除防火墙放行规则（编号见 get_network_security，误删可能锁死访问，会先向用户确认）。input JSON：{\"number\":规则编号}",
+			Parameters: schObj(map[string]any{"number": schInt("规则编号"), "node": schStr("目标节点 ID（list_nodes 返回数组项的 id；local=本机；不要传节点名）")}, "number", "node"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Number int    `json:"number"`
@@ -148,7 +147,7 @@ func (s *AIService) aiToolsNetSec(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "nat_rule_remove", Module: aiModNetSec, Risk: aiRiskDanger,
-			Desc: "删除 NAT 转发规则（对应转发立即失效，会先向用户确认）。input JSON：{\"id\":规则ID}",
+			Desc:       "删除 NAT 转发规则（对应转发立即失效，会先向用户确认）。input JSON：{\"id\":规则ID}",
 			Parameters: schObj(map[string]any{"id": schInt("规则 ID")}, "id"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -197,7 +196,7 @@ func (s *AIService) aiToolsNetSec(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "hosts_record_remove", Module: aiModNetSec, Risk: aiRiskDanger,
-			Desc: "删除 Hosts 解析记录（依赖该记录的服务会解析失败，会先向用户确认）。input JSON：{\"id\":记录ID}",
+			Desc:       "删除 Hosts 解析记录（依赖该记录的服务会解析失败，会先向用户确认）。input JSON：{\"id\":记录ID}",
 			Parameters: schObj(map[string]any{"id": schInt("记录 ID")}, "id"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -246,7 +245,7 @@ func (s *AIService) aiToolsNetSec(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "dns_record_remove", Module: aiModNetSec, Risk: aiRiskDanger,
-			Desc: "删除内网 DNS 解析记录（依赖该记录的访问会失败，会先向用户确认）。input JSON：{\"id\":记录ID}",
+			Desc:       "删除内网 DNS 解析记录（依赖该记录的访问会失败，会先向用户确认）。input JSON：{\"id\":记录ID}",
 			Parameters: schObj(map[string]any{"id": schInt("记录 ID")}, "id"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -269,78 +268,72 @@ func (s *AIService) aiToolsTasks(ctx context.Context) []aiToolDef {
 	return []aiToolDef{
 		{
 			Name: "list_tasks", Module: aiModTasks, Risk: aiRiskRead,
-			Desc: "列出计划任务（含 cron 表达式/最近执行结果）。input 可选 JSON：{\"search\":\"任务名关键词\"}",
-			Parameters: schObj(map[string]any{"search": schStr("任务名关键词")}),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Desc:       "列出当前账号可见的周期、定时或闲时任务，含触发设定及最近执行结果。input 可选 search 和 page。",
+			Parameters: schObj(map[string]any{"search": schStr("任务名或命令关键词"), "page": schInt("页码，从 1 开始")}),
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					Search string `json:"search"`
+					Page   int    `json:"page"`
 				}](input)
 				if err != nil {
 					return "", err
 				}
-				rows := []model.CronTask{}
-				if err := s.db.Order("id").Find(&rows).Error; err != nil {
+				out, err := s.cron.ListTasks(ctx, p.Search, min(max(p.Page, 1), 10000), 50)
+				if err != nil {
 					return "", err
 				}
-				filtered := make([]model.CronTask, 0, len(rows))
-				for _, t := range rows {
-					if matchAny(p.Search, t.Name, t.Command) {
-						filtered = append(filtered, t)
-					}
-				}
-				return toolOut(map[string]any{"total": len(filtered), "items": filtered})
+				return toolOut(out)
 			},
 		},
 		{
 			Name: "save_task", Module: aiModTasks, Risk: aiRiskWrite,
-			Desc: "新建/更新计划任务（shell 类型）。input JSON：{\"id\":更新时传,\"name\":\"任务名\",\"cron\":\"*/5 * * * *\",\"command\":\"shell 命令\",\"timeoutSecs\":300,\"enabled\":true}",
+			Desc: "新建或更新 Shell 计划任务。提供名称、命令、目标节点，以及 schedule（周期、一次性或闲时）或兼容的 cron 字段。编辑时仅发送需改动的字段并传任务 ID。",
 			Parameters: schObj(map[string]any{
-				"id": schInt("更新已有任务时传"), "name": schStr("任务名"), "cron": schStr("cron 表达式（5 段）"),
-				"command": schStr("shell 命令"), "timeoutSecs": schInt("超时秒数，默认 300"), "enabled": schBool("启用"),
-			}, "name", "cron", "command"),
-			Fn: func(_ context.Context, input string) (string, error) {
+				"id": schInt("已有任务 ID，新建时省略"), "name": schStr("任务名"), "cron": schStr("兼容旧版的五段 Cron 表达式"),
+				"command": schStr("Shell 命令"), "timeoutSecs": schInt("超时秒数，默认 300"), "enabled": schBool("启用"),
+				"schedule": automationScheduleSchema(false), "node": schStr("目标节点 ID，创建时默认 local"),
+			}),
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
-					ID          uint   `json:"id"`
-					Name        string `json:"name"`
-					Cron        string `json:"cron"`
-					Command     string `json:"command"`
-					TimeoutSecs int    `json:"timeoutSecs"`
-					Enabled     *bool  `json:"enabled"`
+					dto.CronTaskUpdateReq
+					ID   uint    `json:"id"`
+					Node *string `json:"node"`
 				}](input)
 				if err != nil {
 					return "", err
 				}
-				if strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.Command) == "" {
-					return "", fmt.Errorf("name 与 command 必填")
-				}
-				if p.TimeoutSecs < 1 {
-					p.TimeoutSecs = 300
-				}
-				enabled := true
-				if p.Enabled != nil {
-					enabled = *p.Enabled
-				}
+				p.NodeID = p.Node
+				p.Type, p.Payload = nil, nil
 				if p.ID > 0 {
-					updates := map[string]any{
-						"name": p.Name, "cron": p.Cron, "command": p.Command,
-						"timeout_secs": p.TimeoutSecs, "enabled": enabled,
-					}
-					if err := s.db.Model(&model.CronTask{}).Where("id = ?", p.ID).Updates(updates).Error; err != nil {
+					task, err := s.cron.UpdateTask(ctx, p.ID, p.CronTaskUpdateReq)
+					if err != nil {
 						return "", err
 					}
-				} else {
-					row := model.CronTask{Name: p.Name, Cron: p.Cron, Command: p.Command, Type: "shell", Enabled: enabled, TimeoutSecs: p.TimeoutSecs}
-					if err := s.db.Create(&row).Error; err != nil {
-						return "", err
-					}
+					return toolOut(task)
 				}
-				s.cron.Reload()
-				return "计划任务已保存并重新加载", nil
+				if p.Name == nil || p.Command == nil {
+					return "", scheduleBadRequest("新建任务需要名称与命令")
+				}
+				req := dto.CronTaskCreateReq{Name: *p.Name, Command: *p.Command, Schedule: p.Schedule, Enabled: p.Enabled}
+				if p.Cron != nil {
+					req.Cron = *p.Cron
+				}
+				if p.Node != nil {
+					req.NodeID = *p.Node
+				}
+				if p.TimeoutSecs != nil {
+					req.TimeoutSecs = *p.TimeoutSecs
+				}
+				task, err := s.cron.CreateTask(ctx, req)
+				if err != nil {
+					return "", err
+				}
+				return toolOut(task)
 			},
 		},
 		{
 			Name: "get_task", Module: aiModTasks, Risk: aiRiskRead,
-			Desc: "查询任务中心任务状态与日志（应用安装/源码构建/备份等异步任务的结果跟踪）。input JSON：{\"id\":任务ID}",
+			Desc:       "查询任务中心任务状态与日志（应用安装/源码构建/备份等异步任务的结果跟踪）。input JSON：{\"id\":任务ID}",
 			Parameters: schObj(map[string]any{"id": schInt("任务 ID")}, "id"),
 			Fn: func(_ context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
@@ -365,43 +358,38 @@ func (s *AIService) aiToolsTasks(ctx context.Context) []aiToolDef {
 		},
 		{
 			Name: "run_task", Module: aiModTasks, Risk: aiRiskWrite,
-			Desc: "立即执行一次计划任务（异步执行，结果看任务日志；命令有副作用，会先向用户确认）。input JSON：{\"id\":任务ID}",
-			Parameters: schObj(map[string]any{"id": schInt("任务 ID")}, "id"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Desc:       "立即执行一次计划任务。执行由后台调度，返回运行记录 ID。指定任务 ID，目标节点取任务定义。",
+			Parameters: schObj(map[string]any{"id": schInt("计划任务 ID")}, "id"),
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					ID uint `json:"id"`
 				}](input)
 				if err != nil {
 					return "", err
 				}
-				if err := s.cron.RunNow(p.ID); err != nil {
+				row, err := s.cron.RunTaskNow(ctx, p.ID)
+				if err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("任务 %d 已触发执行（异步）", p.ID), nil
+				return toolOut(map[string]any{"runId": row.ID, "status": row.Status, "name": row.TaskName, "nodeId": row.NodeID})
 			},
 		},
 		{
 			Name: "delete_task", Module: aiModTasks, Risk: aiRiskDanger,
-			Desc: "删除计划任务（其备份/清理自动化随之失效，会先向用户确认）。input JSON：{\"id\":任务ID}",
-			Parameters: schObj(map[string]any{"id": schInt("任务 ID")}, "id"),
-			Fn: func(_ context.Context, input string) (string, error) {
+			Desc:       "删除指定计划任务，保留执行记录，操作前向用户确认。",
+			Parameters: schObj(map[string]any{"id": schInt("计划任务 ID")}, "id"),
+			Fn: func(ctx context.Context, input string) (string, error) {
 				p, err := parseToolArgs[struct {
 					ID uint `json:"id"`
 				}](input)
 				if err != nil {
 					return "", err
 				}
-				if err := s.db.Delete(&model.CronTask{}, p.ID).Error; err != nil {
+				if err := s.cron.DeleteTask(ctx, p.ID); err != nil {
 					return "", err
 				}
-				s.cron.Reload()
-				return fmt.Sprintf("计划任务 %d 已删除", p.ID), nil
+				return fmt.Sprintf("任务 %d 已删除", p.ID), nil
 			},
 		},
 	}
 }
-
-var (
-	_ = json.Marshal
-	_ = time.Now
-)

@@ -22,9 +22,10 @@ import (
 
 // 任务状态 / 类型常量。
 const (
-	TaskRunning = "running"
-	TaskSuccess = "success"
-	TaskFailed  = "failed"
+	TaskRunning  = "running"
+	TaskSuccess  = "success"
+	TaskFailed   = "failed"
+	TaskCanceled = "canceled"
 
 	TaskStoreInstall   = "store-install"
 	TaskStoreUninstall = "store-uninstall"
@@ -54,6 +55,8 @@ type TaskService struct {
 	db        *gorm.DB
 	mu        sync.Mutex // 日志追加串行化（SQLite 单写）
 	projectMu sync.Mutex // 应用部署和镜像更新共用任务创建锁
+	runningMu sync.Mutex
+	running   map[uint]context.CancelFunc
 }
 
 // StartProjectTask 同节点、同 Compose 项目的部署与镜像更新互斥。
@@ -75,7 +78,7 @@ func (s *TaskService) StartProjectTask(typ, title, node, project string, timeout
 
 // NewTaskService 创建。
 func NewTaskService(db *gorm.DB) *TaskService {
-	return &TaskService{db: db}
+	return &TaskService{db: db, running: make(map[uint]context.CancelFunc)}
 }
 
 // TaskLogf 任务日志写入器（并发安全，追加到任务的 log_text）。
@@ -118,17 +121,28 @@ func (s *TaskService) StartTask(typ, title, ref string, timeout time.Duration, r
 		return nil, err
 	}
 	taskID := row.ID
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
 	if timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		_ = cancel // 任务生命周期 = 进程生命周期，超时由 ctx 内部 deadline 控制
+		ctx, cancel = context.WithTimeout(context.Background(), timeout)
 	}
+	s.runningMu.Lock()
+	s.running[taskID] = cancel
+	s.runningMu.Unlock()
 	go func() {
+		defer func() {
+			cancel()
+			s.runningMu.Lock()
+			delete(s.running, taskID)
+			s.runningMu.Unlock()
+		}()
 		logf := s.logfFor(taskID)
 		err := run(ctx, logf)
 		updates := map[string]any{}
-		if err != nil {
+		if ctx.Err() == context.Canceled {
+			updates["status"] = TaskCanceled
+			updates["error"] = "任务已取消"
+			_ = s.appendRaw(taskID, "\n"+taskTime()+" [INFO] 任务已取消\n")
+		} else if err != nil {
 			updates["status"] = TaskFailed
 			updates["error"] = truncStr(err.Error(), 2000)
 			_ = s.appendRaw(taskID, "\n"+taskTime()+" [ERROR] "+truncStr(err.Error(), 500)+"\n")
@@ -138,6 +152,25 @@ func (s *TaskService) StartTask(typ, title, ref string, timeout time.Duration, r
 		_ = s.db.Model(&model.AppTask{}).Where("id = ?", taskID).Updates(updates).Error
 	}()
 	return row, nil
+}
+
+// Cancel 请求取消运行中的任务。具体操作是否能立即停止取决于任务内部是否响应 context。
+func (s *TaskService) Cancel(id uint) error {
+	var row model.AppTask
+	if err := s.db.First(&row, id).Error; err != nil {
+		return errs.New(errs.CodeNotFound, "error.taskNotFound", "任务不存在")
+	}
+	if row.Status != TaskRunning {
+		return errs.Wrap(errs.ErrBadRequest, "任务已结束，无法取消")
+	}
+	s.runningMu.Lock()
+	cancel, ok := s.running[id]
+	s.runningMu.Unlock()
+	if !ok {
+		return errs.Wrapc(errs.CodeConflict, "任务正在结束，请稍后查看任务状态")
+	}
+	cancel()
+	return nil
 }
 
 func (s *TaskService) logfFor(taskID uint) TaskLogf {

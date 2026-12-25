@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { NatExternalRule, NatInterface, NatRule } from '@/api/modules/nat'
-import apiNat from '@/api/modules/nat'
-import { i18n } from '@/locales'
-import YdNodeSelect from '@/components/YdNodeSelect/index.vue'
-import YdDataTable from '@/components/YdDataTable/index.vue'
 import type { YdDataTableColumn } from '@/components/YdDataTable/index.vue'
+import apiNat from '@/api/modules/nat'
+import YdDataTable from '@/components/YdDataTable/index.vue'
+import YdNodeSelect from '@/components/YdNodeSelect/index.vue'
+import YdTableToolbar from '@/components/YdTableToolbar/index.vue'
+import { i18n } from '@/locales'
 
 defineOptions({
   name: 'NatIndex',
@@ -27,10 +28,18 @@ interface NatForm {
 
 function emptyForm(): NatForm {
   return {
-    name: '', protocol: 'tcp', ipFamily: 4,
-    listenPort: '', listenPortEnd: '',
-    targetIp: '', targetPort: '', targetPortEnd: '',
-    iface: '', destIp: '', enabled: true, sort: 0,
+    name: '',
+    protocol: 'tcp',
+    ipFamily: 4,
+    listenPort: '',
+    listenPortEnd: '',
+    targetIp: '',
+    targetPort: '',
+    targetPortEnd: '',
+    iface: '',
+    destIp: '',
+    enabled: true,
+    sort: 0,
   }
 }
 
@@ -132,10 +141,18 @@ function openEdit(r: NatRule) {
   editingId.value = r.id
   importRuleId.value = ''
   form.value = {
-    name: r.name, protocol: r.protocol, ipFamily: r.ipFamily,
-    listenPort: r.listenPort, listenPortEnd: r.listenPortEnd || '',
-    targetIp: r.targetIp, targetPort: r.targetPort, targetPortEnd: r.targetPortEnd || '',
-    iface: r.iface || '', destIp: r.destIp || '', enabled: r.enabled, sort: r.sort,
+    name: r.name,
+    protocol: r.protocol,
+    ipFamily: r.ipFamily,
+    listenPort: r.listenPort,
+    listenPortEnd: r.listenPortEnd || '',
+    targetIp: r.targetIp,
+    targetPort: r.targetPort,
+    targetPortEnd: r.targetPortEnd || '',
+    iface: r.iface || '',
+    destIp: r.destIp || '',
+    enabled: r.enabled,
+    sort: r.sort,
   }
   checkResult.value = null
   quickAddr.value = ''
@@ -151,9 +168,15 @@ function openImport(er: NatExternalRule) {
     name: er.comment || `${i18n.global.t('nat.badgeTakeover')}-${er.dportStart}`,
     protocol: er.proto === 'udp' ? 'udp' : 'tcp',
     ipFamily: er.family,
-    listenPort: er.dportStart, listenPortEnd: er.dportEnd || '',
-    targetIp: er.toIp, targetPort: er.toPortStart, targetPortEnd: er.toPortEnd || '',
-    iface: er.iface || '', destIp: er.destIp || '', enabled: true, sort: 0,
+    listenPort: er.dportStart,
+    listenPortEnd: er.dportEnd || '',
+    targetIp: er.toIp,
+    targetPort: er.toPortStart,
+    targetPortEnd: er.toPortEnd || '',
+    iface: er.iface || '',
+    destIp: er.destIp || '',
+    enabled: true,
+    sort: 0,
   }
   checkResult.value = null
   quickAddr.value = ''
@@ -413,31 +436,22 @@ onMounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="network" :size="24" />
-          <span>{{ $t('nat.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('nat.desc') }}</span>
-      </template>
-      <div class="flex flex-wrap items-center gap-2">
-        <YdNodeSelect v-model="nodeId" button-class="w-44" @loaded="onNodesLoaded" />
-        <FaButton variant="outline" size="sm" :loading="loading" @click="load">
-          <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" :loading="applying" @click="doApply">
-          <FaIcon name="i-lucide:zap" class="mr-1" /> {{ $t('nat.reapplyBtn') }}
-        </FaButton>
-        <FaButton size="sm" @click="openCreate">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('nat.createRule') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar>
+        <YdNodeSelect v-model="nodeId" button-class="w-44" @loaded="onNodesLoaded" />
+        <template #actions>
+          <FaButton variant="outline" size="sm" :loading="loading" @click="load">
+            <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" :loading="applying" @click="doApply">
+            <FaIcon name="i-lucide:zap" class="mr-1" /> {{ $t('nat.reapplyBtn') }}
+          </FaButton>
+          <FaButton size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('nat.createRule') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+
       <YdDataTable
         :columns="ruleColumns"
         :rows="rules"
@@ -445,37 +459,39 @@ onMounted(() => {
         :empty-text="$t('nat.noRules')"
       >
         <template #cell-name="{ item: r }">
-          <div class="flex items-center gap-1.5">
+          <div class="flex gap-1.5 items-center">
             <span class="font-medium">{{ r.name }}</span>
-            <span v-if="r.srcSpec" class="rounded-full bg-amber-500/10 px-2 py-0.5 text-xs text-amber-600" :title="r.srcSpec">{{ $t('nat.badgeTakeover') }}</span>
+            <span v-if="r.srcSpec" class="text-xs text-amber-600 px-2 py-0.5 rounded-full bg-amber-500/10" :title="r.srcSpec">{{ $t('nat.badgeTakeover') }}</span>
           </div>
-          <div v-if="r.iface" class="font-mono text-xs text-muted-foreground">via {{ r.iface }}</div>
+          <div v-if="r.iface" class="text-xs text-muted-foreground font-mono">
+            via {{ r.iface }}
+          </div>
         </template>
         <template #cell-forward="{ item: r }">
-          <span class="font-mono text-xs">
-            <span class="rounded bg-muted px-1.5 py-0.5">:{{ fmtPort(r.listenPort, r.listenPortEnd) }}</span>
-            <FaIcon name="i-lucide:arrow-right" class="mx-1 text-muted-foreground" />
-            <span class="rounded bg-muted px-1.5 py-0.5">{{ r.targetIp }}:{{ fmtPort(r.targetPort, r.targetPortEnd) }}</span>
+          <span class="text-xs font-mono">
+            <span class="px-1.5 py-0.5 rounded bg-muted">:{{ fmtPort(r.listenPort, r.listenPortEnd) }}</span>
+            <FaIcon name="i-lucide:arrow-right" class="text-muted-foreground mx-1" />
+            <span class="px-1.5 py-0.5 rounded bg-muted">{{ r.targetIp }}:{{ fmtPort(r.targetPort, r.targetPortEnd) }}</span>
           </span>
         </template>
         <template #cell-proto="{ item: r }">
-          <span class="rounded-full bg-blue-500/10 px-2 py-0.5 text-xs text-blue-600">{{ r.protocol }}</span>
-          <span class="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">IPv{{ r.ipFamily }}</span>
+          <span class="text-xs text-blue-600 px-2 py-0.5 rounded-full bg-blue-500/10">{{ r.protocol }}</span>
+          <span class="text-xs text-muted-foreground ml-1 px-2 py-0.5 rounded-full bg-muted">IPv{{ r.ipFamily }}</span>
         </template>
         <template #cell-iface="{ item: r }">
           <span class="text-xs text-muted-foreground">{{ r.iface || $t('nat.allIfaces') }}</span>
         </template>
         <template #cell-sort="{ item: r }">
-          <span class="tabular-nums text-xs text-muted-foreground">{{ r.sort }}</span>
+          <span class="text-xs text-muted-foreground tabular-nums">{{ r.sort }}</span>
         </template>
         <template #cell-status="{ item: r }">
-          <span class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
-            <span class="inline-block size-1.5 rounded-full bg-current" :class="r.enabled ? 'animate-pulse' : ''" />
+          <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 items-center" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
+            <span class="rounded-full bg-current size-1.5 inline-block" :class="r.enabled ? 'animate-pulse' : ''" />
             {{ r.enabled ? $t('common.enabled') : $t('common.disabled') }}
           </span>
         </template>
         <template #cell-actions="{ item: r }">
-          <div class="flex items-center justify-end gap-1">
+          <div class="flex gap-1 items-center justify-end">
             <FaButton variant="ghost" size="icon-sm" :title="r.enabled ? $t('common.disabled') : $t('common.enabled')" @click="toggle(r)">
               <FaIcon :name="r.enabled ? 'i-lucide:pause' : 'i-lucide:play'" class="text-sm" />
             </FaButton>
@@ -488,60 +504,76 @@ onMounted(() => {
           </div>
         </template>
       </YdDataTable>
-      <div class="mt-3 text-xs text-muted-foreground">
+      <div class="text-xs text-muted-foreground mt-3">
         {{ $t('nat.footNote') }}
       </div>
 
       <!-- M58 本机已有规则：只读展示 + 主链手工 DNAT 接管导入 -->
-      <div class="mt-6 flex items-center justify-between gap-3">
+      <div class="mt-6 flex gap-3 items-center justify-between">
         <div class="min-w-0">
-          <div class="text-sm font-medium">{{ $t('nat.extTitle') }}</div>
-          <div class="mt-0.5 truncate text-xs text-muted-foreground">{{ $t('nat.extDesc') }}</div>
+          <div class="text-sm font-medium">
+            {{ $t('nat.extTitle') }}
+          </div>
+          <div class="text-xs text-muted-foreground mt-0.5 truncate">
+            {{ $t('nat.extDesc') }}
+          </div>
         </div>
         <FaButton variant="outline" size="sm" :loading="extLoading" @click="loadExternals">
           <FaIcon name="i-lucide:radar" class="mr-1" /> {{ $t('nat.extScan') }}
         </FaButton>
       </div>
-      <div class="mt-2 overflow-x-auto rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+      <div class="mt-2 border rounded-lg overflow-x-auto">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-3 py-2">{{ $t('nat.extColSource') }}</th>
-              <th class="px-3 py-2">{{ $t('nat.extColChain') }}</th>
-              <th class="px-3 py-2">{{ $t('nat.extColMatch') }}</th>
-              <th class="px-3 py-2">{{ $t('nat.extColTarget') }}</th>
-              <th class="px-3 py-2">{{ $t('nat.extColStatus') }}</th>
-              <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+              <th class="px-3 py-2">
+                {{ $t('nat.extColSource') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('nat.extColChain') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('nat.extColMatch') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('nat.extColTarget') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('nat.extColStatus') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('common.operation') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!extRules.length">
-              <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
+              <td colspan="6" class="text-muted-foreground px-3 py-8 text-center">
                 {{ extAvailable ? $t('nat.extNone') : $t('nat.extUnavailable') }}
               </td>
             </tr>
             <tr v-for="er in extRules" :key="er.id" class="border-t hover:bg-accent/30" :title="er.spec">
               <td class="px-3 py-2">
-                <span class="rounded-full px-2 py-0.5 text-xs" :class="extSrcClass[er.source]">{{ extSrcLabel(er.source) }}</span>
+                <span class="text-xs px-2 py-0.5 rounded-full" :class="extSrcClass[er.source]">{{ extSrcLabel(er.source) }}</span>
               </td>
-              <td class="px-3 py-2 font-mono text-xs text-muted-foreground">
+              <td class="text-xs text-muted-foreground font-mono px-3 py-2">
                 {{ er.chain }}
               </td>
-              <td class="px-3 py-2 font-mono text-xs">
+              <td class="text-xs font-mono px-3 py-2">
                 {{ extMatchText(er) }}
               </td>
-              <td class="px-3 py-2 font-mono text-xs">
+              <td class="text-xs font-mono px-3 py-2">
                 {{ extTargetText(er) }}
               </td>
               <td class="px-3 py-2">
                 <span
                   v-if="er.importable"
-                  class="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-600"
+                  class="text-xs text-emerald-600 px-2 py-0.5 rounded-full bg-emerald-500/10"
                 >{{ $t('nat.extImportable') }}</span>
-                <span v-else class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground" :title="er.reason">{{ $t('nat.extReadonly') }}</span>
+                <span v-else class="text-xs text-muted-foreground px-2 py-0.5 rounded-full bg-muted" :title="er.reason">{{ $t('nat.extReadonly') }}</span>
               </td>
               <td class="px-3 py-2">
-                <div class="flex items-center justify-end gap-1">
+                <div class="flex gap-1 items-center justify-end">
                   <FaButton v-if="er.importable" variant="outline" size="sm" @click="openImport(er)">
                     <FaIcon name="i-lucide:import" class="mr-1" /> {{ $t('nat.extImport') }}
                   </FaButton>
@@ -555,64 +587,64 @@ onMounted(() => {
 
     <FaModal v-model="modalVisible" :title="importMode ? $t('nat.extImport') : (editingId ? $t('nat.editRule') : $t('nat.createRule'))" :destroy-on-close="true" class="lg:w-[560px]">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('common.name') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('common.name') }}</span>
           <FaInput v-model="form.name" :placeholder="$t('nat.namePlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.protocol') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.protocol') }}</span>
           <FaSelect v-model="form.protocol" :options="[{ label: 'TCP', value: 'tcp' }, { label: 'UDP', value: 'udp' }]" class="w-32" :disabled="importMode" />
-          <span class="ml-2 text-sm text-muted-foreground">{{ $t('nat.ipFamily') }}</span>
+          <span class="text-sm text-muted-foreground ml-2">{{ $t('nat.ipFamily') }}</span>
           <FaSelect v-model="form.ipFamily" :options="[{ label: 'IPv4', value: 4 }, { label: 'IPv6', value: 6 }]" class="w-32" :disabled="importMode" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.listenPort') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.listenPort') }}</span>
           <FaInput v-model="form.listenPort" :placeholder="$t('nat.portStartPlaceholder')" class="w-36" :disabled="importMode" />
           <span class="text-xs text-muted-foreground">{{ $t('nat.to') }}</span>
           <FaInput v-model="form.listenPortEnd" :placeholder="$t('nat.portEndPlaceholder')" class="w-36" :disabled="importMode" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.targetIp') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.targetIp') }}</span>
           <FaInput v-model="form.targetIp" :placeholder="form.ipFamily === 4 ? $t('nat.targetIp4Placeholder') : $t('nat.targetIp6Placeholder')" class="flex-1" :disabled="importMode" />
           <FaSelect
             v-if="!importMode && localAddrOptions.length"
             v-model="quickAddr"
             :options="localAddrOptions"
             :placeholder="$t('nat.quickLocal')"
-            class="w-44 shrink-0"
+            class="shrink-0 w-44"
           />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.targetPort') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.targetPort') }}</span>
           <FaInput v-model="form.targetPort" :placeholder="$t('nat.startPlaceholder')" class="w-36" :disabled="importMode" />
           <span class="text-xs text-muted-foreground">{{ $t('nat.to') }}</span>
           <FaInput v-model="form.targetPortEnd" :placeholder="$t('nat.portEndPlaceholder')" class="w-36" :disabled="importMode" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.destMatch') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.destMatch') }}</span>
           <FaInput v-model="form.destIp" :placeholder="$t('nat.destMatchPh')" class="flex-1" :disabled="importMode" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.ifaceCol') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.ifaceCol') }}</span>
           <FaSelect v-model="form.iface" :options="ifaceOptions" class="flex-1" :disabled="importMode" />
         </div>
-        <div v-if="importMode" class="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-600">
+        <div v-if="importMode" class="text-xs text-amber-600 px-3 py-2 rounded-md bg-amber-500/10">
           {{ $t('nat.extImportTip') }}
         </div>
-        <div v-else class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.sortStatus') }}</span>
+        <div v-else class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.sortStatus') }}</span>
           <FaInput v-model="form.sort" placeholder="0" class="w-20" />
           <FaButton :variant="form.enabled ? 'default' : 'outline'" size="sm" @click="form.enabled = !form.enabled">
             {{ form.enabled ? $t('common.enabled') : $t('common.disabled') }}
           </FaButton>
           <span class="text-xs text-muted-foreground">{{ $t('nat.smallFirst') }}</span>
         </div>
-        <div v-if="!importMode" class="flex items-center gap-3">
-          <span class="w-24 shrink-0 text-sm text-muted-foreground">{{ $t('nat.portCheck') }}</span>
+        <div v-if="!importMode" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-24">{{ $t('nat.portCheck') }}</span>
           <FaButton variant="outline" size="sm" :loading="checking" @click="doCheck">
             {{ $t('nat.checkBtn') }}
           </FaButton>
-          <span v-if="checkResult" class="min-w-0 flex-1 truncate text-xs" :class="checkResult.ok ? 'text-emerald-600' : 'text-red-600'" :title="checkResult.text">{{ checkResult.text }}</span>
+          <span v-if="checkResult" class="text-xs flex-1 min-w-0 truncate" :class="checkResult.ok ? 'text-emerald-600' : 'text-red-600'" :title="checkResult.text">{{ checkResult.text }}</span>
         </div>
       </div>
       <template #footer>

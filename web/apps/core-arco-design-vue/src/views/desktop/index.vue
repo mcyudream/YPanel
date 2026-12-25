@@ -125,7 +125,7 @@ const launcherApps: AppDefinition[] = [
   { id: 'vpn', name: i18n.global.t('desktop.apps.vpn'), icon: 'i-lucide-share-2', component: () => import('@/views/vpn/index.vue'), category: 'network', keywords: 'zuwang vpn easytier mesh', defaultSize: { width: 920, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 96 } },
   { id: 'browser', name: i18n.global.t('desktop.apps.browser'), icon: 'i-lucide-globe', component: () => import('./apps/BrowserApp.vue'), category: 'tool', keywords: 'liulanqi browser neiwang proxy daili fangwen 内网 浏览器 代理', defaultSize: { width: 960, height: 640 }, singleton: false, multiInstance: true, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 97 } },
   // ── 全量纳管补齐（2026-10-09）：数据库管理台/监控域/智能域其余页面，路径语义与 router/modules 一一对应 ──
-  { id: 'dbadmin', name: i18n.global.t('desktop.apps.dbadmin'), icon: 'i-lucide-database-zap', component: () => import('@/views/dbadmin/index.vue'), category: 'database', keywords: 'dbadmin shujuku guanlitai database admin gongzuotai', defaultSize: { width: 1080, height: 680 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 72 } },
+  { id: 'dbadmin', name: i18n.global.t('desktop.apps.dbadmin'), icon: 'i-lucide-database-zap', component: () => import('@/views/dbadmin/index.vue'), category: 'database', keywords: 'dbadmin shujuku guanlitai database admin gongzuotai', defaultSize: { width: 1080, height: 680 }, singleton: false, multiInstance: true, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 72 } },
   { id: 'probe', name: i18n.global.t('desktop.apps.probe'), icon: 'i-lucide-radar', component: () => import('@/views/probe/index.vue'), category: 'monitor', keywords: 'tanzhen probe jiankonghttp tcp', defaultSize: { width: 960, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 226 } },
   { id: 'gpu-monitor', name: i18n.global.t('menu.gpuMonitor'), icon: 'i-lucide-gpu', component: () => import('@/views/gpu-monitor/index.vue'), category: 'monitor', keywords: 'gpu jiankong xianqia graphics monitor', defaultSize: { width: 960, height: 640 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 224 } },
   { id: 'logcenter', name: i18n.global.t('desktop.apps.logcenter'), icon: 'i-lucide-scroll-text', component: () => import('@/views/logcenter/index.vue'), category: 'monitor', keywords: 'rizhizhongxin logcenter log journal rizhi', defaultSize: { width: 1080, height: 640 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 236 } },
@@ -136,6 +136,7 @@ const launcherApps: AppDefinition[] = [
   { id: 'ai-tools', name: i18n.global.t('desktop.apps.ai-tools'), icon: 'i-lucide-wrench', component: () => import('@/views/ai/tools.vue'), category: 'ai', keywords: 'gongju tools tool zhineng', defaultSize: { width: 920, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 35 } },
   { id: 'ai-skills', name: i18n.global.t('desktop.apps.ai-skills'), icon: 'i-lucide-puzzle', component: () => import('@/views/ai/skills.vue'), category: 'ai', keywords: 'jineng skill skillbao jishubao', defaultSize: { width: 920, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 36 } },
   { id: 'ai-mcp', name: i18n.global.t('desktop.apps.ai-mcp'), icon: 'i-lucide-plug-zap', component: () => import('@/views/ai/mcp.vue'), category: 'ai', keywords: 'mcp server fuwu xieyi', defaultSize: { width: 920, height: 600 }, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 37 } },
+  { id: 'ai-workflows', name: i18n.global.t('menu.aiWorkflows'), icon: 'i-lucide-workflow', component: () => import('@/views/ai/workflows.vue'), category: 'ai', keywords: 'workflow automation gongzuoliu 工作流 自动化', defaultSize: { width: 920, height: 600 }, singleton: false, multiInstance: true, dock: { showInDock: false }, desktop: { show: false }, launchpad: { order: 38 } },
 ]
 
 /**
@@ -253,6 +254,9 @@ function onDockFileDrop({ appId, dataTransfer }: { appId: string, dataTransfer: 
 }
 
 for (const app of [...ypanelApps, ...launcherApps, ...(isAdminAccount ? manageApps : []), ...detailApps, settingsApp, textEditorApp]) {
+  if (app.id === 'ai-workflows' && !useAppAuth().auth('workflow:read')) {
+    continue
+  }
   registry.register(app)
 }
 

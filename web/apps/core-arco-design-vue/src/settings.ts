@@ -22,11 +22,11 @@ export default setSettings({
     subMenuCollapseButton: true,
   },
   topbar: {
-    tabbar: true,
+    tabbar: false,
     toolbar: true,
   },
   toolbar: {
-    breadcrumb: true,
+    breadcrumb: false,
     menuSearch: {
       enable: true,
       hotkeys: true,
@@ -34,8 +34,5 @@ export default setSettings({
     fullscreen: true,
     pageReload: true,
     colorScheme: true,
-  },
-  tabbar: {
-    icon: true,
   },
 })

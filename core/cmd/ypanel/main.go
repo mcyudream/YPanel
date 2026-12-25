@@ -89,6 +89,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 
 	// 计划任务调度器（B4：依赖数据库备份/站点备份服务）
 	cronSvc := service.NewCron(gdb, nodes)
+	cronSvc.RBAC = rbacSvc
 	// 远程备份存储（M34）：账号管理 + 备份产物上传/拉回
 	storageSvc := service.NewStorageService(gdb, nodes, string(auth.Secret()))
 	backupSvc := service.NewBackupService(nodes, storageSvc)
@@ -108,10 +109,6 @@ func run(ctx context.Context, cfg *config.Config) error {
 	certSvc.StartHTTP01Renewal(ctx)
 	dbSvc.SetStorage(storageSvc)
 	scriptSvc := service.NewScriptService(gdb, nodes)
-	if err := cronSvc.Start(); err != nil {
-		return fmt.Errorf("启动计划任务调度失败: %w", err)
-	}
-	defer cronSvc.Stop()
 	rtSvc := service.NewRuntimeService(gdb, nodes, taskSvc)
 	mwSvc := service.NewMiddlewareService(gdb, dbSvc, nodes)
 	storeSvc := service.NewStoreService(gdb, nodes, siteSvc, taskSvc, dbSvc, mwSvc, rtSvc, cfg.DataDir)
@@ -127,6 +124,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 	cronSvc.Notif = notifSvc
 	dashboardSvc := service.NewDashboardService(gdb, nodes, dockerExtSvc, notifSvc)
 	secSvc := service.NewSecuritySettingsService(settings)
+	cronSvc.Security = secSvc
 	// M49：安全入口强制开启——存量空入口自动生成随机 8 位
 	if entry, generated, err := secSvc.EnsureSafeEntry(); err == nil && generated {
 		slog.Info("安全入口已自动生成（强制策略）", "entry", "/"+entry)
@@ -137,6 +135,10 @@ func run(ctx context.Context, cfg *config.Config) error {
 	alertSvc.Start(ctx)
 	histSvc := service.NewHistoryRecorder(gdb, nodes)
 	histSvc.Start(ctx)
+	if err := cronSvc.Start(ctx); err != nil {
+		return fmt.Errorf("启动计划任务调度失败: %w", err)
+	}
+	defer cronSvc.Stop()
 	// M55 磁盘空间保护：低水位自动停容器强制清理（配置走 SettingService，事件落库）
 	diskGuardSvc := service.NewDiskGuardService(gdb, nodes, settings, notifSvc)
 	diskGuardSvc.SetTasks(taskSvc) // M65：一键恢复任务化
