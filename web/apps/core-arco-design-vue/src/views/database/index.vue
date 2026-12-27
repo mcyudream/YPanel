@@ -1061,41 +1061,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="pageRoot" class="database-page">
-    <FaPageHeader>
-      <template #title>
-        <div class="flex gap-2 items-center">
-          <YdMorphIcon name="database" :size="24" />
-          <span>{{ $t('database.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('database.description') }}</span>
-      </template>
-      <div class="flex flex-wrap gap-2">
-        <FaButton v-auth="['db:write']" size="sm" variant="outline" @click="openExternal">
-          <FaIcon name="i-lucide:plug-zap" class="mr-1" /> {{ $t('database.actions.external') }}
-        </FaButton>
-        <FaButton v-auth="['db:write']" size="sm" @click="openCreate">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('database.actions.create') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain class="min-w-0 border-0! bg-transparent!" main-class="space-y-4 p-0! max-md:px-3! max-md:pb-3!">
-      <div class="database-stats gap-3 grid grid-cols-2">
-        <FaCard v-for="(count, key) in instanceStats" :key="key" class="py-3 min-w-0" content-class="px-4">
-          <div class="text-xs text-muted-foreground flex gap-2 items-center">
-            <span v-if="key === 'running'" class="rounded-full bg-emerald-500 shrink-0 size-2" />
-            {{ $t(`database.stats.${key}`) }}
-          </div>
-          <div class="text-2xl font-semibold mt-1 tabular-nums">
-            {{ (loadFailed || loading) && !instances.length ? '—' : count }}
-          </div>
-        </FaCard>
-      </div>
-
-      <div class="flex flex-wrap gap-2 items-center">
+  <div ref="pageRoot" class="database-page yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
         <FaInput v-model="instanceFilter" class="max-w-full min-w-0 w-72" :aria-label="$t('database.filterPlaceholder')" :placeholder="$t('database.filterPlaceholder')" clearable>
           <template #start>
             <FaIcon name="i-lucide:search" class="text-muted-foreground" />
@@ -1118,81 +1086,102 @@ onBeforeUnmount(() => {
         <FaButton class="ml-auto" variant="outline" size="icon" :aria-label="$t('common.refresh')" :title="$t('common.refresh')" :loading="loading" @click="load">
           <FaIcon v-if="!loading" name="i-lucide:refresh-cw" />
         </FaButton>
-      </div>
+        <template #actions>
+          <FaButton v-auth="['db:write']" size="sm" variant="outline" @click="openExternal">
+            <FaIcon name="i-lucide:plug-zap" class="mr-1" /> {{ $t('database.actions.external') }}
+          </FaButton>
+          <FaButton v-auth="['db:write']" size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('database.actions.create') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <div class="p-3 flex-1 min-h-0 overflow-auto space-y-3">
+        <div class="database-stats gap-3 grid grid-cols-2">
+          <FaCard v-for="(count, key) in instanceStats" :key="key" class="py-3 min-w-0" content-class="px-4">
+            <div class="text-xs text-muted-foreground flex gap-2 items-center">
+              <span v-if="key === 'running'" class="rounded-full bg-emerald-500 shrink-0 size-2" />
+              {{ $t(`database.stats.${key}`) }}
+            </div>
+            <div class="text-2xl font-semibold mt-1 tabular-nums">
+              {{ (loadFailed || loading) && !instances.length ? '—' : count }}
+            </div>
+          </FaCard>
+        </div>
 
-      <!-- 实例卡片 -->
-      <div v-if="loadFailed" role="alert" class="text-sm text-destructive p-3 border border-destructive/30 rounded-lg bg-destructive/5">
-        {{ $t('database.toast.loadFailed') }}
-      </div>
-      <div class="database-instance-grid gap-3 grid" :aria-busy="loading">
-        <FaCard
-          v-for="inst in filteredInstances"
-          :key="inst.id || inst.composeProject"
-          :data-instance-id="inst.id || undefined"
-          class="p-0 min-w-0 transition-shadow overflow-hidden hover:shadow-md"
-          :class="{ 'ring-2 ring-primary/40': inst.id > 0 && inst.id === focusedCardId }"
-          content-class="flex flex-1 flex-col p-0"
-        >
-          <div class="px-4 py-3 border-b bg-muted/[0.18]">
-            <div class="flex gap-3 items-start justify-between">
-              <div class="flex gap-3 min-w-0 items-center">
-                <span class="rounded-xl bg-background flex shrink-0 size-10 ring-1 ring-border/60 shadow-sm items-center justify-center">
-                  <YdMorphIcon :name="TYPE_META[inst.type]?.icon || 'database'" :size="22" :color="TYPE_META[inst.type]?.color" />
-                </span>
-                <div class="min-w-0">
-                  <h2 class="text-sm font-semibold truncate" :title="inst.name">
-                    {{ inst.name }}
-                  </h2>
-                  <div class="text-xs text-muted-foreground font-mono mt-1 truncate">
-                    {{ TYPE_META[inst.type]?.label || inst.type }}<template v-if="inst.port">
-                      · {{ inst.host || '127.0.0.1' }}:{{ inst.port }}
-                    </template>
+        <!-- 实例卡片 -->
+        <div v-if="loadFailed" role="alert" class="text-sm text-destructive p-3 border border-destructive/30 rounded-lg bg-destructive/5">
+          {{ $t('database.toast.loadFailed') }}
+        </div>
+        <div class="database-instance-grid gap-3 grid" :aria-busy="loading">
+          <FaCard
+            v-for="inst in filteredInstances"
+            :key="inst.id || inst.composeProject"
+            :data-instance-id="inst.id || undefined"
+            class="p-0 min-w-0 transition-shadow overflow-hidden hover:shadow-md"
+            :class="{ 'ring-2 ring-primary/40': inst.id > 0 && inst.id === focusedCardId }"
+            content-class="flex flex-1 flex-col p-0"
+          >
+            <div class="px-4 py-3 border-b bg-muted/[0.18]">
+              <div class="flex gap-3 items-start justify-between">
+                <div class="flex gap-3 min-w-0 items-center">
+                  <span class="rounded-xl bg-background flex shrink-0 size-10 ring-1 ring-border/60 shadow-sm items-center justify-center">
+                    <YdMorphIcon :name="TYPE_META[inst.type]?.icon || 'database'" :size="22" :color="TYPE_META[inst.type]?.color" />
+                  </span>
+                  <div class="min-w-0">
+                    <h2 class="text-sm font-semibold truncate" :title="inst.name">
+                      {{ inst.name }}
+                    </h2>
+                    <div class="text-xs text-muted-foreground font-mono mt-1 truncate">
+                      {{ TYPE_META[inst.type]?.label || inst.type }}<template v-if="inst.port">
+                        · {{ inst.host || '127.0.0.1' }}:{{ inst.port }}
+                      </template>
+                    </div>
                   </div>
                 </div>
+                <span class="text-xs px-2 py-0.5 rounded-full shrink-0" :class="inst.origin === 'external' ? 'bg-primary/10 text-primary' : inst.running ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground'">
+                  {{ inst.origin === 'external' ? $t('database.originShort.external') : inst.running ? $t('database.running') : $t('database.stopped') }}
+                </span>
               </div>
-              <span class="text-xs px-2 py-0.5 rounded-full shrink-0" :class="inst.origin === 'external' ? 'bg-primary/10 text-primary' : inst.running ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground'">
-                {{ inst.origin === 'external' ? $t('database.originShort.external') : inst.running ? $t('database.running') : $t('database.stopped') }}
-              </span>
             </div>
-          </div>
-          <div class="p-4 flex flex-1 flex-col gap-3 justify-between">
-            <p v-if="inst.remark && !inst.adoptable" class="text-xs text-muted-foreground break-all line-clamp-2" :title="inst.remark">
-              {{ inst.remark }}
-            </p>
-            <template v-if="inst.adoptable">
-              <div class="mt-auto flex flex-wrap gap-2 items-center justify-between">
-                <span class="text-xs text-muted-foreground">{{ $t('database.origin.store') }}</span>
-                <FaButton v-if="canWrite" size="sm" :loading="adopting === inst.composeProject" :title="$t('database.adoptHint')" @click="doAdopt(inst)">
-                  <FaIcon name="i-lucide:plug-zap" class="mr-1" /> {{ $t('database.actions.adopt') }}
-                </FaButton>
-              </div>
-            </template>
-            <template v-else>
-              <div class="mt-auto flex flex-wrap gap-2 items-center">
-                <FaButton v-if="canOpenWorkbench" size="sm" @click="openAdmin(inst)">
-                  {{ $t('database.actions.openWorkbench') }} <FaIcon name="i-lucide:arrow-up-right" />
-                </FaButton>
-                <FaButton variant="outline" size="sm" @click="openPanel(inst)">
-                  {{ $t('database.actions.manage') }}
-                </FaButton>
-                <FaDropdown v-if="canWrite" :items="instanceActions(inst)" align="end">
-                  <FaButton variant="ghost" size="icon-sm" class="ml-auto" :aria-label="$t('common.more')" :title="$t('common.more')">
-                    <FaIcon name="i-lucide:ellipsis" />
+            <div class="p-4 flex flex-1 flex-col gap-3 justify-between">
+              <p v-if="inst.remark && !inst.adoptable" class="text-xs text-muted-foreground break-all line-clamp-2" :title="inst.remark">
+                {{ inst.remark }}
+              </p>
+              <template v-if="inst.adoptable">
+                <div class="mt-auto flex flex-wrap gap-2 items-center justify-between">
+                  <span class="text-xs text-muted-foreground">{{ $t('database.origin.store') }}</span>
+                  <FaButton v-if="canWrite" size="sm" :loading="adopting === inst.composeProject" :title="$t('database.adoptHint')" @click="doAdopt(inst)">
+                    <FaIcon name="i-lucide:plug-zap" class="mr-1" /> {{ $t('database.actions.adopt') }}
                   </FaButton>
-                </FaDropdown>
-              </div>
-            </template>
-          </div>
-        </FaCard>
+                </div>
+              </template>
+              <template v-else>
+                <div class="mt-auto flex flex-wrap gap-2 items-center">
+                  <FaButton v-if="canOpenWorkbench" size="sm" @click="openAdmin(inst)">
+                    {{ $t('database.actions.openWorkbench') }} <FaIcon name="i-lucide:arrow-up-right" />
+                  </FaButton>
+                  <FaButton variant="outline" size="sm" @click="openPanel(inst)">
+                    {{ $t('database.actions.manage') }}
+                  </FaButton>
+                  <FaDropdown v-if="canWrite" :items="instanceActions(inst)" align="end">
+                    <FaButton variant="ghost" size="icon-sm" class="ml-auto" :aria-label="$t('common.more')" :title="$t('common.more')">
+                      <FaIcon name="i-lucide:ellipsis" />
+                    </FaButton>
+                  </FaDropdown>
+                </div>
+              </template>
+            </div>
+          </FaCard>
+        </div>
+        <div v-if="!filteredInstances.length && !loadFailed" class="text-sm text-muted-foreground px-4 py-10 text-center border rounded-xl border-dashed gap-3 grid justify-items-center" role="status">
+          <FaIcon :name="loading ? 'i-line-md:loading-twotone-loop' : 'i-lucide:database'" class="size-5" />
+          {{ loading ? $t('common.loading') : instances.length ? $t('database.filteredEmpty') : $t('database.empty') }}
+          <FaButton v-if="!loading && instances.length" size="sm" variant="outline" @click="resetFilters">
+            {{ $t('common.reset') }}
+          </FaButton>
+        </div>
       </div>
-      <div v-if="!filteredInstances.length && !loadFailed" class="text-sm text-muted-foreground px-4 py-10 text-center border rounded-xl border-dashed gap-3 grid justify-items-center" role="status">
-        <FaIcon :name="loading ? 'i-line-md:loading-twotone-loop' : 'i-lucide:database'" class="size-5" />
-        {{ loading ? $t('common.loading') : instances.length ? $t('database.filteredEmpty') : $t('database.empty') }}
-        <FaButton v-if="!loading && instances.length" size="sm" variant="outline" @click="resetFilters">
-          {{ $t('common.reset') }}
-        </FaButton>
-      </div>
-    </FaPageMain>
+    </YdTablePage>
 
     <FaDrawer
       v-model="manageVisible"

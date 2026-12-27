@@ -87,37 +87,40 @@ const filtered = computed(() => {
   })
 })
 
-const allChecked = computed(() => filtered.value.length > 0 && filtered.value.every(c => selected.value.has(c.id)))
-
 // ---- 列定义（M67 YdDataTable）----
 const listColumns: YdDataTableColumn[] = [
   { key: 'select', label: '', width: 36, fixed: 'left' },
   { key: 'name', label: i18n.global.t('common.name'), width: 240, fixed: 'left' },
-  { key: 'image', label: i18n.global.t('container.common.image') },
+  { key: 'image', label: i18n.global.t('container.common.image'), hidden: 'md' },
   { key: 'state', label: i18n.global.t('common.status'), width: 130 },
   { key: 'ports', label: i18n.global.t('container.common.ports'), hidden: 'lg' },
   { key: 'project', label: i18n.global.t('container.list.project'), hidden: 'xl' },
-  { key: 'actions', label: i18n.global.t('container.list.quickActions'), width: 330, fixed: 'right', align: 'right' },
+  { key: 'actions', label: i18n.global.t('container.list.quickActions'), width: 208, fixed: 'right', align: 'right' },
 ]
 
 // ---- 分页（筛选/搜索变化自动回第 1 页） ----
 const page = ref(1)
 const size = ref(20)
 const paged = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value))
-watch([search, stateFilter, projectFilter], () => {
+const allChecked = computed(() => paged.value.length > 0 && paged.value.every(c => selected.value.has(c.id)))
+watch([search, stateFilter, projectFilter, size], () => {
   page.value = 1
+})
+watch(() => filtered.value.length, (total) => {
+  page.value = Math.min(page.value, Math.max(1, Math.ceil(total / size.value)))
 })
 
 function toggleAll() {
-  if (allChecked.value) {
-    selected.value.clear()
-  }
-  else {
-    for (const c of filtered.value) {
-      selected.value.add(c.id)
+  const next = new Set(selected.value)
+  for (const c of paged.value) {
+    if (allChecked.value) {
+      next.delete(c.id)
+    }
+    else {
+      next.add(c.id)
     }
   }
-  selected.value = new Set(selected.value)
+  selected.value = next
 }
 
 function toggle(id: string) {
@@ -358,6 +361,18 @@ function openEdit(c: ContainerItem) {
 
 const isCompose = (c: ContainerItem) => !!c.labels?.[LabelComposeProject]
 
+function rowActions(c: ContainerItem) {
+  const t = i18n.global.t
+  return [[
+    { label: t('common.detail'), icon: 'i-lucide:info', handle: () => openContainerDetailWin(c.id, c.name) },
+    { label: t(isCompose(c) ? 'container.common.managedByCompose' : 'common.edit'), icon: 'i-lucide:pencil', disabled: isCompose(c), handle: () => openEdit(c) },
+    { label: t('container.list.commitTitle'), icon: 'i-lucide:camera', disabled: acting.value === `${c.id}commit`, handle: () => commitOne(c) },
+    { label: t('container.list.backupTitle'), icon: 'i-lucide:package', disabled: acting.value === `${c.id}backup`, handle: () => backupOne(c) },
+  ], [
+    { label: t('common.delete'), icon: 'i-lucide:trash', variant: 'destructive' as const, handle: () => removeOne(c) },
+  ]]
+}
+
 let timer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   load()
@@ -375,198 +390,182 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
-      <div>
-        <!-- 工具条 -->
-        <YdTableToolbar>
-          <YdDockerNodeSelect />
-          <FaInput v-model="search" :placeholder="$t('container.list.searchPlaceholder')" class="h-8 w-52!" />
-          <div class="text-xs border rounded-md flex overflow-hidden">
-            <button
-              v-for="s in [{ v: 'all', l: $t('common.all') }, { v: 'running', l: $t('container.state.running') }, { v: 'stopped', l: $t('container.list.stateStopped') }]" :key="s.v"
-              type="button"
-              class="px-2.5 py-1.5 transition-colors"
-              :class="stateFilter === s.v ? 'bg-primary text-primary-foreground' : 'hover:bg-accent/50'"
-              @click="stateFilter = s.v as any"
-            >
-              {{ s.l }}
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <!-- 工具条 -->
+      <YdTableToolbar>
+        <YdDockerNodeSelect />
+        <FaInput v-model="search" :placeholder="$t('container.list.searchPlaceholder')" class="h-8 w-52!" />
+        <div class="text-xs border rounded-md flex shrink-0 whitespace-nowrap overflow-hidden">
+          <button
+            v-for="s in [{ v: 'all', l: $t('common.all') }, { v: 'running', l: $t('container.state.running') }, { v: 'stopped', l: $t('container.list.stateStopped') }]" :key="s.v"
+            type="button"
+            class="px-2.5 py-1.5 transition-colors"
+            :class="stateFilter === s.v ? 'bg-primary text-primary-foreground' : 'hover:bg-accent/50'"
+            @click="stateFilter = s.v as any"
+          >
+            {{ s.l }}
+          </button>
+        </div>
+        <YdSelect
+          v-model="projectFilter"
+          :options="[{ value: 'all', label: $t('container.list.allProjects') }, ...composeProjects.map(p => ({ value: p, label: p }))]"
+          size="sm"
+        />
+        <label class="text-xs text-muted-foreground flex gap-1 items-center">
+          <input v-model="autoRefresh" type="checkbox" class="accent-[var(--primary)]">
+          {{ $t('container.list.autoRefresh') }}
+        </label>
+        <template #actions>
+          <div v-if="selected.size" class="px-2 py-1 border rounded-md bg-primary/5 flex flex-wrap gap-2 items-center">
+            <span class="text-sm">{{ $t('container.list.selectedPrefix') }} <b class="tabular-nums">{{ selected.size }}</b> {{ $t('container.list.selectedSuffix') }}</span>
+            <FaButton variant="outline" size="sm" :disabled="bulkRunning" @click="bulkAction('start')">
+              {{ $t('container.list.bulkStart') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" :disabled="bulkRunning" @click="bulkAction('stop')">
+              {{ $t('container.list.bulkStop') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" :disabled="bulkRunning" @click="bulkAction('restart')">
+              {{ $t('container.list.bulkRestart') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" class="text-red-500!" :disabled="bulkRunning" @click="bulkRemove">
+              {{ $t('container.list.bulkDelete') }}
+            </FaButton>
+            <FaButton variant="ghost" size="sm" @click="selected = new Set()">
+              {{ $t('container.list.clearSelection') }}
+            </FaButton>
+          </div>
+          <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
+            <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="pruneContainers">
+            {{ $t('container.list.pruneStopped') }}
+          </FaButton>
+          <FaButton v-auth="['docker:write']" size="sm" @click="createVisible = true">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('container.list.createContainer') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+
+      <div v-if="disabled" class="text-sm text-amber-700 mb-4 p-4 border border-amber-300 rounded-md bg-amber-50 flex gap-2 items-center dark:text-amber-400 dark:border-amber-800 dark:bg-amber-950/30">
+        <YdMorphIcon name="triangle-alert" :size="18" />
+        {{ $t('container.list.noDockerDetail', { msg: disabledMsg }) }}
+        <FaButton size="sm" class="ml-auto" @click="installVisible = true">
+          <FaIcon name="i-lucide:download" class="mr-1" /> {{ $t('container.install.openWizard') }}
+        </FaButton>
+      </div>
+      <div v-else-if="disabledMsg" class="text-sm text-red-600 mb-4 p-3 border border-red-300 rounded-md bg-red-50 dark:bg-red-950/30">
+        {{ disabledMsg }}
+      </div>
+      <DockerInstallWizard v-model="installVisible" @installed="onInstalled" />
+
+      <!-- 列表（M67 YdDataTable：勾选/名称左固定，快捷操作右固定，中间列可拖拽换序） -->
+      <YdDataTable
+        v-model:page="page" v-model:size="size" :total="filtered.length"
+        :columns="listColumns"
+        :rows="paged"
+        storage-key="container-list"
+        :loading="loading && !filtered.length"
+        :row-class="(c: any) => (selected.has(c.id) ? 'bg-primary/5' : '')"
+        :empty-text="$t('container.common.noContainers')"
+      >
+        <template #head-select>
+          <input type="checkbox" :checked="allChecked" class="accent-[var(--primary)]" @change="toggleAll">
+        </template>
+        <template #cell-select="{ item: c }">
+          <input type="checkbox" :checked="selected.has(c.id)" class="accent-[var(--primary)]" @change="toggle(c.id)">
+        </template>
+        <template #cell-name="{ item: c }">
+          <div class="flex gap-2 max-w-64 items-center">
+            <YdAppIcon :name="c.image" :size="20" />
+            <button type="button" class="text-[13px] font-medium font-mono cursor-pointer truncate hover:text-primary" :title="c.name" @click="openContainerDetailWin(c.id, c.name)">
+              {{ c.name }}
             </button>
           </div>
-          <YdSelect
-            v-model="projectFilter"
-            :options="[{ value: 'all', label: $t('container.list.allProjects') }, ...composeProjects.map(p => ({ value: p, label: p }))]"
-            size="sm"
-          />
-          <label class="text-xs text-muted-foreground flex gap-1 items-center">
-            <input v-model="autoRefresh" type="checkbox" class="accent-[var(--primary)]">
-            {{ $t('container.list.autoRefresh') }}
-          </label>
-          <template #actions>
-            <div v-if="selected.size" class="px-2 py-1 border rounded-md bg-primary/5 flex flex-wrap gap-2 items-center">
-              <span class="text-sm">{{ $t('container.list.selectedPrefix') }} <b class="tabular-nums">{{ selected.size }}</b> {{ $t('container.list.selectedSuffix') }}</span>
-              <FaButton variant="outline" size="sm" :disabled="bulkRunning" @click="bulkAction('start')">
-                {{ $t('container.list.bulkStart') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" :disabled="bulkRunning" @click="bulkAction('stop')">
-                {{ $t('container.list.bulkStop') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" :disabled="bulkRunning" @click="bulkAction('restart')">
-                {{ $t('container.list.bulkRestart') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" class="text-red-500!" :disabled="bulkRunning" @click="bulkRemove">
-                {{ $t('container.list.bulkDelete') }}
-              </FaButton>
-              <FaButton variant="ghost" size="sm" @click="selected = new Set()">
-                {{ $t('container.list.clearSelection') }}
-              </FaButton>
-            </div>
-            <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
-              <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
-            </FaButton>
-            <FaButton variant="outline" size="sm" @click="pruneContainers">
-              {{ $t('container.list.pruneStopped') }}
-            </FaButton>
-            <FaButton v-auth="['docker:write']" size="sm" @click="createVisible = true">
-              <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('container.list.createContainer') }}
-            </FaButton>
-          </template>
-        </YdTableToolbar>
-
-        <div v-if="disabled" class="text-sm text-amber-700 mb-4 p-4 border border-amber-300 rounded-md bg-amber-50 flex gap-2 items-center dark:text-amber-400 dark:border-amber-800 dark:bg-amber-950/30">
-          <YdMorphIcon name="triangle-alert" :size="18" />
-          {{ $t('container.list.noDockerDetail', { msg: disabledMsg }) }}
-          <FaButton size="sm" class="ml-auto" @click="installVisible = true">
-            <FaIcon name="i-lucide:download" class="mr-1" /> {{ $t('container.install.openWizard') }}
-          </FaButton>
-        </div>
-        <div v-else-if="disabledMsg" class="text-sm text-red-600 mb-4 p-3 border border-red-300 rounded-md bg-red-50 dark:bg-red-950/30">
-          {{ disabledMsg }}
-        </div>
-        <DockerInstallWizard v-model="installVisible" @installed="onInstalled" />
-
-        <!-- 列表（M67 YdDataTable：勾选/名称左固定，快捷操作右固定，中间列可拖拽换序） -->
-        <YdDataTable
-          :columns="listColumns"
-          :rows="paged"
-          storage-key="container-list"
-          :loading="loading && !filtered.length"
-          :row-class="(c: any) => (selected.has(c.id) ? 'bg-primary/5' : '')"
-          :empty-text="$t('container.common.noContainers')"
-        >
-          <template #head-select>
-            <input type="checkbox" :checked="allChecked" class="accent-[var(--primary)]" @change="toggleAll">
-          </template>
-          <template #cell-select="{ item: c }">
-            <input type="checkbox" :checked="selected.has(c.id)" class="accent-[var(--primary)]" @change="toggle(c.id)">
-          </template>
-          <template #cell-name="{ item: c }">
-            <div class="flex gap-2 max-w-64 items-center">
-              <YdAppIcon :name="c.image" :size="20" />
-              <button type="button" class="text-[13px] font-medium font-mono cursor-pointer truncate hover:text-primary" :title="c.name" @click="openContainerDetailWin(c.id, c.name)">
-                {{ c.name }}
+          <div v-if="c.labels?.['io.ypanel.app.key']" class="text-xs text-muted-foreground mt-1 truncate" :title="c.labels['io.ypanel.app.key']">
+            {{ c.labels['io.ypanel.app.name'] || c.labels['io.ypanel.app.key'] }} · {{ c.labels['io.ypanel.app.instance'] }} / {{ c.labels['io.ypanel.app.service'] }}
+          </div>
+        </template>
+        <template #cell-image="{ item: c }">
+          <span class="text-xs text-muted-foreground font-mono max-w-48 block truncate" :title="c.image">{{ c.image }}</span>
+        </template>
+        <template #cell-state="{ item: c }">
+          <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 whitespace-nowrap items-center" :class="stateStyle[c.state] || stateStyle.exited">
+            <span class="rounded-full size-1.5 inline-block" :class="c.state === 'running' ? 'animate-pulse bg-current' : 'bg-current'" />
+            {{ tr(`container.state.${c.state}`) }}<span v-if="c.status" class="opacity-70 hidden xl:inline">· {{ c.status }}</span>
+          </span>
+        </template>
+        <template #cell-ports="{ item: c }">
+          <template v-if="c.ports?.some((p: any) => p.hostPort)">
+            <span v-for="(p, i) in c.ports.filter((x: any) => x.hostPort)" :key="i" class="text-xs text-muted-foreground font-mono mr-2 inline-flex gap-0.5 whitespace-nowrap items-center">
+              {{ p.hostPort }}→{{ p.containerPort }}/{{ p.proto }}
+              <button
+                v-if="portJumpUrl(p.hostIp, p.hostPort, p.proto)" type="button"
+                class="text-muted-foreground cursor-pointer transition-colors hover:text-primary"
+                :title="$t('container.common.portJumpTip', { url: portJumpUrl(p.hostIp, p.hostPort, p.proto) })"
+                @click="openPortJump(portJumpUrl(p.hostIp, p.hostPort, p.proto))"
+              >
+                <FaIcon name="i-lucide:external-link" class="shrink-0 size-3" />
               </button>
-            </div>
-            <div v-if="c.labels?.['io.ypanel.app.key']" class="text-xs text-muted-foreground mt-1 truncate" :title="c.labels['io.ypanel.app.key']">
-              {{ c.labels['io.ypanel.app.name'] || c.labels['io.ypanel.app.key'] }} · {{ c.labels['io.ypanel.app.instance'] }} / {{ c.labels['io.ypanel.app.service'] }}
-            </div>
-          </template>
-          <template #cell-image="{ item: c }">
-            <span class="text-xs text-muted-foreground font-mono max-w-48 block truncate" :title="c.image">{{ c.image }}</span>
-          </template>
-          <template #cell-state="{ item: c }">
-            <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 whitespace-nowrap items-center" :class="stateStyle[c.state] || stateStyle.exited">
-              <span class="rounded-full size-1.5 inline-block" :class="c.state === 'running' ? 'animate-pulse bg-current' : 'bg-current'" />
-              {{ tr(`container.state.${c.state}`) }}<span v-if="c.status" class="opacity-70 hidden xl:inline">· {{ c.status }}</span>
             </span>
           </template>
-          <template #cell-ports="{ item: c }">
-            <template v-if="c.ports?.some((p: any) => p.hostPort)">
-              <span v-for="(p, i) in c.ports.filter((x: any) => x.hostPort)" :key="i" class="text-xs text-muted-foreground font-mono mr-2 inline-flex gap-0.5 whitespace-nowrap items-center">
-                {{ p.hostPort }}→{{ p.containerPort }}/{{ p.proto }}
-                <button
-                  v-if="portJumpUrl(p.hostIp, p.hostPort, p.proto)" type="button"
-                  class="text-muted-foreground cursor-pointer transition-colors hover:text-primary"
-                  :title="$t('container.common.portJumpTip', { url: portJumpUrl(p.hostIp, p.hostPort, p.proto) })"
-                  @click="openPortJump(portJumpUrl(p.hostIp, p.hostPort, p.proto))"
-                >
-                  <FaIcon name="i-lucide:external-link" class="shrink-0 size-3" />
-                </button>
-              </span>
+          <span v-else class="text-xs text-muted-foreground">—</span>
+        </template>
+        <template #cell-project="{ item: c }">
+          <button
+            v-if="projectOf(c)" type="button"
+            class="text-xs text-primary px-2 py-0.5 rounded-full bg-primary/10 cursor-pointer hover:bg-primary/20"
+            @click="openAppDetailWin(projectOf(c))"
+          >
+            {{ projectOf(c) }}
+          </button>
+          <span v-else class="text-xs text-muted-foreground">—</span>
+        </template>
+        <template #cell-actions="{ item: c }">
+          <div class="flex gap-1 items-center justify-end">
+            <FaButton v-if="c.state !== 'running'" variant="outline" size="sm" :disabled="acting === `${c.id}start`" @click="action(c, 'start')">
+              {{ $t('common.start') }}
+            </FaButton>
+            <template v-else>
+              <FaButton variant="outline" size="sm" :disabled="acting === `${c.id}stop`" @click="action(c, 'stop')">
+                {{ $t('common.stop') }}
+              </FaButton>
+              <FaButton variant="outline" size="sm" :disabled="acting === `${c.id}restart`" @click="action(c, 'restart')">
+                {{ $t('common.restart') }}
+              </FaButton>
             </template>
-            <span v-else class="text-xs text-muted-foreground">—</span>
-          </template>
-          <template #cell-project="{ item: c }">
-            <button
-              v-if="projectOf(c)" type="button"
-              class="text-xs text-primary px-2 py-0.5 rounded-full bg-primary/10 cursor-pointer hover:bg-primary/20"
-              @click="openAppDetailWin(projectOf(c))"
-            >
-              {{ projectOf(c) }}
-            </button>
-            <span v-else class="text-xs text-muted-foreground">—</span>
-          </template>
-          <template #cell-actions="{ item: c }">
-            <div class="flex gap-1 items-center justify-end">
-              <FaButton v-if="c.state !== 'running'" variant="outline" size="sm" :disabled="acting === `${c.id}start`" @click="action(c, 'start')">
-                {{ $t('common.start') }}
+            <FaButton v-if="c.state === 'running'" variant="ghost" size="icon-sm" :title="$t('container.list.terminalAndFiles')" @click="openExec(c)">
+              <FaIcon name="i-lucide:square-terminal" class="text-sm" />
+            </FaButton>
+            <FaDropdown :items="rowActions(c)">
+              <FaButton variant="ghost" size="icon-sm" :title="$t('common.more')" :aria-label="$t('common.more')">
+                <FaIcon name="i-lucide:ellipsis" />
               </FaButton>
-              <template v-else>
-                <FaButton variant="outline" size="sm" :disabled="acting === `${c.id}stop`" @click="action(c, 'stop')">
-                  {{ $t('common.stop') }}
-                </FaButton>
-                <FaButton variant="outline" size="sm" :disabled="acting === `${c.id}restart`" @click="action(c, 'restart')">
-                  {{ $t('common.restart') }}
-                </FaButton>
-              </template>
-              <FaButton v-if="c.state === 'running'" variant="ghost" size="icon-sm" :title="$t('container.list.terminalAndFiles')" @click="openExec(c)">
-                <FaIcon name="i-lucide:square-terminal" class="text-sm" />
-              </FaButton>
-              <FaButton variant="ghost" size="icon-sm" :title="$t('container.list.commitTitle')" :disabled="acting === `${c.id}commit`" @click="commitOne(c)">
-                <FaIcon name="i-lucide:camera" class="text-sm" />
-              </FaButton>
-              <FaButton variant="ghost" size="icon-sm" :title="$t('container.list.backupTitle')" :disabled="acting === `${c.id}backup`" @click="backupOne(c)">
-                <FaIcon name="i-lucide:package" class="text-sm" />
-              </FaButton>
-              <FaButton
-                variant="ghost" size="icon-sm"
-                :class="isCompose(c) ? 'cursor-not-allowed opacity-40' : ''"
-                :disabled="isCompose(c)" :title="isCompose(c) ? $t('container.common.managedByCompose') : $t('common.edit')"
-                @click="!isCompose(c) && openEdit(c)"
-              >
-                <FaIcon name="i-lucide:pencil" class="text-sm" />
-              </FaButton>
-              <FaButton variant="ghost" size="icon-sm" :title="$t('common.detail')" @click="openContainerDetailWin(c.id, c.name)">
-                <FaIcon name="i-lucide:info" class="text-sm" />
-              </FaButton>
-              <FaButton variant="ghost" size="icon-sm" :title="$t('common.delete')" class="text-red-500!" :disabled="acting === `${c.id}rm`" @click="removeOne(c)">
-                <FaIcon name="i-lucide:trash" class="text-sm" />
-              </FaButton>
-            </div>
-          </template>
-        </YdDataTable>
-
-        <ContainerForm v-model="createVisible" mode="create" @created="load(true)" />
-        <ContainerForm v-model="editVisible" mode="edit" :container-id="editId" @saved="load(true)" />
-        <!-- M35：提交为镜像 -->
-        <FaModal v-model="commitVisible" :title="$t('container.list.commitModalTitle', { name: commitTarget?.name || '' })" :destroy-on-close="true">
-          <div class="flex flex-col gap-3">
-            <FaInput v-model="commitImage" :placeholder="$t('container.list.commitPlaceholder')" class="w-full" @keyup.enter="doCommit" />
-            <div class="text-xs text-muted-foreground">
-              {{ $t('container.list.commitHint') }}
-            </div>
+            </FaDropdown>
           </div>
-          <template #footer>
-            <FaButton variant="outline" @click="commitVisible = false">
-              {{ $t('common.cancel') }}
-            </FaButton>
-            <FaButton :loading="commitBusy" @click="doCommit">
-              {{ $t('common.submit') }}
-            </FaButton>
-          </template>
-        </FaModal>
-      </div>
-    </FaPageMain>
+        </template>
+      </YdDataTable>
+
+      <ContainerForm v-model="createVisible" mode="create" @created="load(true)" />
+      <ContainerForm v-model="editVisible" mode="edit" :container-id="editId" @saved="load(true)" />
+      <!-- M35：提交为镜像 -->
+      <FaModal v-model="commitVisible" :title="$t('container.list.commitModalTitle', { name: commitTarget?.name || '' })" :destroy-on-close="true">
+        <div class="flex flex-col gap-3">
+          <FaInput v-model="commitImage" :placeholder="$t('container.list.commitPlaceholder')" class="w-full" @keyup.enter="doCommit" />
+          <div class="text-xs text-muted-foreground">
+            {{ $t('container.list.commitHint') }}
+          </div>
+        </div>
+        <template #footer>
+          <FaButton variant="outline" @click="commitVisible = false">
+            {{ $t('common.cancel') }}
+          </FaButton>
+          <FaButton :loading="commitBusy" @click="doCommit">
+            {{ $t('common.submit') }}
+          </FaButton>
+        </template>
+      </FaModal>
+    </YdTablePage>
     <YdDangerDelete
       v-model:visible="delVisible"
       :title="$t('container.list.deleteTitle', { name: delTarget?.name || '' })"

@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="Row extends Record<string, any>">
 import { computed, ref, watch } from 'vue'
+import YdTableFrame from '@/components/YdTableFrame/index.vue'
 import { i18n } from '@/locales'
 
 /**
@@ -106,16 +107,20 @@ const orderedColumns = computed<YdDataTableColumn[]>(() => [
 ])
 
 // sticky 偏移：同侧固定列宽度累计（约定 fixed 列必填 width 且不设 hidden）
-function stickyStyle(col: YdDataTableColumn): Record<string, string> | undefined {
+function columnStyle(col: YdDataTableColumn): Record<string, string> {
+  const style: Record<string, string> = col.width ? { width: `${col.width}px` } : {}
   if (!col.fixed || !col.width) {
-    return undefined
+    return style
   }
   if (col.fixed === 'left') {
     const before = fixedLeft.value.slice(0, fixedLeft.value.indexOf(col))
-    return { left: `${before.reduce((n, c) => n + (c.width || 0), 0)}px` }
+    style.insetInlineStart = `${before.reduce((n, c) => n + (c.width || 0), 0)}px`
   }
-  const after = fixedRight.value.slice(fixedRight.value.indexOf(col) + 1)
-  return { right: `${after.reduce((n, c) => n + (c.width || 0), 0)}px` }
+  else {
+    const after = fixedRight.value.slice(fixedRight.value.indexOf(col) + 1)
+    style.insetInlineEnd = `${after.reduce((n, c) => n + (c.width || 0), 0)}px`
+  }
+  return style
 }
 
 // ---- 表头拖拽换序（仅中间列） ----
@@ -160,83 +165,112 @@ const sizeModel = computed({
   get: () => props.size ?? props.pageSize ?? 20,
   set: (v: number) => emit('update:size', v),
 })
-const hasPager = computed(() => props.page !== undefined && props.size !== undefined && props.total !== undefined)
+const hasPager = computed(() => props.page !== undefined && (props.size ?? props.pageSize) !== undefined && props.total !== undefined)
+const frame = useTemplateRef<InstanceType<typeof YdTableFrame>>('frame')
+watch(() => [props.page, props.size, props.pageSize, props.sortKey, props.sortOrder], () => frame.value?.scrollToStart())
 </script>
 
 <template>
-  <div class="yd-data-table flex flex-1 flex-col gap-2 min-h-0 w-full">
-    <div class="flex-1 min-h-0 relative overflow-auto">
-      <table class="text-sm w-full">
-        <thead class="text-xs text-muted-foreground text-left bg-muted/50">
-          <tr class="border-b border-border">
-            <th
+  <YdTableFrame ref="frame" class="yd-data-table" :aria-busy="loading">
+    <table class="text-sm w-full">
+      <thead class="text-xs text-muted-foreground text-left bg-muted/50">
+        <tr class="border-b border-border">
+          <th
+            v-for="col in orderedColumns"
+            :key="col.key"
+            scope="col"
+            class="px-3 py-2 select-none whitespace-nowrap"
+            :style="columnStyle(col)"
+            :class="[
+              alignCls(col.align),
+              hiddenCls(col.hidden),
+              col.fixed ? 'yd-fixed-head' : '',
+              dragOverKey === col.key ? 'border-x-2 border-dashed border-primary/40' : '',
+              col.sortable ? 'cursor-pointer hover:text-foreground' : '',
+            ]"
+            :draggable="!col.fixed"
+            :title="!col.fixed ? t('common.dragToReorder') : undefined"
+            @dragstart="!col.fixed && (dragKey = col.key)"
+            @dragover.prevent="!col.fixed && dragKey && (dragOverKey = col.key)"
+            @dragend="dragKey = ''; dragOverKey = ''"
+            @drop.prevent="onDrop(col.key)"
+            @click="col.sortable && emit('sort', col.key)"
+          >
+            <slot :name="`head-${col.key}`">
+              <span :class="sortKey === col.key && col.sortable ? 'font-medium text-foreground' : ''">
+                {{ col.label }}{{ col.sortable ? (sortKey === col.key ? (sortOrder === 'asc' ? ' ↑' : ' ↓') : ' ⇅') : '' }}
+              </span>
+            </slot>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <template v-if="rows.length">
+          <tr v-for="item in rows" :key="String(item[rowKey])" class="yd-data-row" :class="rowClass?.(item)">
+            <td
               v-for="col in orderedColumns"
               :key="col.key"
-              class="px-3 py-2 select-none whitespace-nowrap"
-              :style="stickyStyle(col)"
+              class="px-3 py-2 align-middle break-words"
+              :style="columnStyle(col)"
               :class="[
                 alignCls(col.align),
                 hiddenCls(col.hidden),
-                col.fixed ? 'sticky z-10 bg-muted' : '',
-                dragOverKey === col.key ? 'border-x-2 border-dashed border-primary/40' : '',
-                col.sortable ? 'cursor-pointer hover:text-foreground' : '',
+                col.fixed ? 'yd-fixed-cell' : '',
               ]"
-              :draggable="!col.fixed"
-              :title="!col.fixed ? t('common.dragToReorder') : undefined"
-              @dragstart="!col.fixed && (dragKey = col.key)"
-              @dragover.prevent="!col.fixed && dragKey && (dragOverKey = col.key)"
-              @dragend="dragKey = ''; dragOverKey = ''"
-              @drop.prevent="onDrop(col.key)"
-              @click="col.sortable && emit('sort', col.key)"
             >
-              <slot :name="`head-${col.key}`">
-                <span :class="sortKey === col.key && col.sortable ? 'font-medium text-foreground' : ''">
-                  {{ col.label }}{{ col.sortable ? (sortKey === col.key ? (sortOrder === 'asc' ? ' ↑' : ' ↓') : ' ⇅') : '' }}
-                </span>
-              </slot>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <template v-if="rows.length">
-            <tr v-for="item in rows" :key="String(item[rowKey])" class="border-b border-border/60 hover:bg-muted/40" :class="rowClass?.(item)">
-              <td
-                v-for="col in orderedColumns"
-                :key="col.key"
-                class="px-3 py-2 align-middle"
-                :style="stickyStyle(col)"
-                :class="[
-                  alignCls(col.align),
-                  hiddenCls(col.hidden),
-                  col.fixed ? 'sticky z-10 bg-background' : '',
-                ]"
-              >
-                <slot :name="`cell-${col.key}`" :item="item">
-                  {{ cellText(item, col.key) }}
-                </slot>
-              </td>
-            </tr>
-          </template>
-          <tr v-else-if="!loading">
-            <td :colspan="orderedColumns.length" class="text-sm text-muted-foreground px-3 py-10 text-center">
-              <slot name="empty">
-                {{ emptyText || t('common.noData') }}
+              <slot :name="`cell-${col.key}`" :item="item">
+                {{ cellText(item, col.key) }}
               </slot>
             </td>
           </tr>
-        </tbody>
-      </table>
-      <div v-if="loading" class="text-sm text-muted-foreground py-6 text-center">
-        {{ t('common.loading') }}
-      </div>
+        </template>
+        <tr v-else-if="!loading">
+          <td :colspan="orderedColumns.length" class="text-sm text-muted-foreground px-3 py-10 text-center">
+            <slot name="empty">
+              {{ emptyText || t('common.noData') }}
+            </slot>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <div v-if="loading" class="text-sm text-muted-foreground py-6 text-center">
+      {{ t('common.loading') }}
     </div>
-
-    <div v-if="hasPager" class="flex flex-shrink-0 flex-wrap gap-2 items-center justify-between">
-      <div class="text-xs text-muted-foreground flex gap-3 items-center">
-        <!-- 总数由 FaPagination 自带显示，此处只放页脚左侧扩展（如批量操作） -->
-        <slot name="footerLeft" />
-      </div>
-      <FaPagination v-model:page="pageModel" v-model:size="sizeModel" :total="total || 0" />
-    </div>
-  </div>
+    <template v-if="hasPager || $slots.footerLeft" #footer>
+      <slot name="footerLeft" />
+      <FaPagination v-if="hasPager" v-model:page="pageModel" v-model:size="sizeModel" :total="total ?? 0" />
+    </template>
+  </YdTableFrame>
 </template>
+
+<style scoped>
+.yd-data-row {
+  --yd-row-surface: oklch(var(--card));
+}
+
+.yd-data-row:hover {
+  --yd-row-surface: color-mix(in oklab, oklch(var(--muted)) 65%, oklch(var(--card)));
+}
+
+.yd-data-row td {
+  height: 2.5rem;
+  border-bottom: 1px solid oklch(var(--border) / 60%);
+}
+
+.yd-fixed-cell {
+  position: sticky;
+  z-index: 1;
+  background: var(--yd-row-surface);
+}
+
+.yd-data-table :deep(thead .yd-fixed-head) {
+  z-index: 3;
+}
+
+@container (width < 42rem) {
+  .yd-fixed-cell,
+  .yd-data-table :deep(thead .yd-fixed-head) {
+    inset-inline: auto !important;
+  }
+}
+</style>

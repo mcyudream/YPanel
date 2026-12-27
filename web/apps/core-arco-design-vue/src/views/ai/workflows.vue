@@ -232,73 +232,73 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
-    <FaPageHeader>
-      <template #title>
-        {{ t('automation.title') }}
-      </template>
-      <template #description>
-        {{ t('automation.description') }}
-      </template>
-      <FaButton v-if="canWrite" @click="openEditor()">
-        <FaIcon name="i-lucide:plus" />{{ t('automation.newWorkflow') }}
-      </FaButton>
-    </FaPageHeader>
-    <FaPageMain>
-      <p v-if="loadError" role="alert" class="text-sm text-destructive">
-        {{ loadError }}
-      </p>
-      <p v-else-if="!rows.length" class="text-sm text-muted-foreground px-4 py-12 text-center">
-        {{ t(loading ? 'common.loading' : 'automation.empty') }}
-      </p>
-      <div v-else class="space-y-3">
-        <article v-for="row in rows" :key="row.id" class="p-4 border rounded-lg flex flex-wrap gap-x-5 gap-y-3 items-center">
-          <div class="flex-1 basis-56 min-w-0 space-y-1.5">
-            <div class="flex flex-wrap gap-x-2 gap-y-1 items-center">
-              <h2 class="text-sm font-semibold break-words">
-                {{ row.name }}
-              </h2>
-              <span v-if="row.shared" class="text-xs text-muted-foreground px-1.5 py-0.5 rounded bg-muted">{{ t('automation.shared') }}</span>
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <template #actions>
+          <FaButton v-if="canWrite" @click="openEditor()">
+            <FaIcon name="i-lucide:plus" />{{ t('automation.newWorkflow') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <YdTableFrame :scroll-key="page">
+        <p v-if="loadError" role="alert" class="text-sm text-destructive">
+          {{ loadError }}
+        </p>
+        <p v-else-if="!rows.length" class="text-sm text-muted-foreground px-4 py-12 text-center">
+          {{ t(loading ? 'common.loading' : 'automation.empty') }}
+        </p>
+        <div v-else class="p-3 space-y-3">
+          <article v-for="row in rows" :key="row.id" class="p-4 border rounded-lg flex flex-wrap gap-x-5 gap-y-3 items-center">
+            <div class="flex-1 basis-56 min-w-0 space-y-1.5">
+              <div class="flex flex-wrap gap-x-2 gap-y-1 items-center">
+                <h2 class="text-sm font-semibold break-words">
+                  {{ row.name }}
+                </h2>
+                <span v-if="row.shared" class="text-xs text-muted-foreground px-1.5 py-0.5 rounded bg-muted">{{ t('automation.shared') }}</span>
+              </div>
+              <div class="text-xs text-muted-foreground flex flex-wrap gap-x-2 gap-y-1">
+                <span>{{ t(`automation.kind.${row.schedule.kind}`) }}</span>
+                <span v-if="scheduleDescription(row.schedule)">{{ scheduleDescription(row.schedule) }}</span>
+                <span>{{ t('automation.stepCount', { count: row.steps.length }) }}</span>
+              </div>
+              <div class="text-xs flex flex-wrap gap-x-3 gap-y-1">
+                <span :class="row.enabled ? 'text-primary' : 'text-muted-foreground'">{{ scheduleStatus(row.scheduleStatus) }}</span>
+                <span v-if="row.nextRunAt" class="text-muted-foreground">{{ t('automation.next') }} {{ formatScheduleDate(row.nextRunAt, row.schedule.timeZone) }}</span>
+                <span v-if="row.lastRunAt" class="text-muted-foreground">{{ t('cron.lastRun') }} {{ formatScheduleDate(row.lastRunAt) }} · {{ t(row.lastSuccess ? 'common.success' : 'common.failed') }}</span>
+              </div>
             </div>
-            <div class="text-xs text-muted-foreground flex flex-wrap gap-x-2 gap-y-1">
-              <span>{{ t(`automation.kind.${row.schedule.kind}`) }}</span>
-              <span v-if="scheduleDescription(row.schedule)">{{ scheduleDescription(row.schedule) }}</span>
-              <span>{{ t('automation.stepCount', { count: row.steps.length }) }}</span>
-            </div>
-            <div class="text-xs flex flex-wrap gap-x-3 gap-y-1">
-              <span :class="row.enabled ? 'text-primary' : 'text-muted-foreground'">{{ scheduleStatus(row.scheduleStatus) }}</span>
-              <span v-if="row.nextRunAt" class="text-muted-foreground">{{ t('automation.next') }} {{ formatScheduleDate(row.nextRunAt, row.schedule.timeZone) }}</span>
-              <span v-if="row.lastRunAt" class="text-muted-foreground">{{ t('cron.lastRun') }} {{ formatScheduleDate(row.lastRunAt) }} · {{ t(row.lastSuccess ? 'common.success' : 'common.failed') }}</span>
-            </div>
-          </div>
-          <div class="flex flex-wrap gap-1.5 items-center">
-            <FaButton v-if="canWrite" size="sm" variant="outline" :disabled="!row.enabled || pendingRun > 0" :title="row.enabled ? '' : t('automation.requiresEnabled')" @click="run(row)">
-              {{ t('cron.run') }}
-            </FaButton>
-            <FaButton size="sm" variant="ghost" @click="openRuns(row)">
-              {{ t('automation.runLogs') }}
-            </FaButton>
-            <FaButton v-if="row.canEdit" size="sm" variant="ghost" @click="openEditor(row)">
-              {{ t('common.edit') }}
-            </FaButton>
-            <FaDropdown v-if="row.canEdit" :items="actions(row)">
-              <FaButton size="icon-sm" variant="ghost" :title="t('common.operation')" :aria-label="t('common.operation')">
-                <FaIcon name="i-lucide:ellipsis" />
+            <div class="flex flex-wrap gap-1.5 items-center">
+              <FaButton v-if="canWrite" size="sm" variant="outline" :disabled="!row.enabled || pendingRun > 0" :title="row.enabled ? '' : t('automation.requiresEnabled')" @click="run(row)">
+                {{ t('cron.run') }}
               </FaButton>
-            </FaDropdown>
-          </div>
-        </article>
-        <div v-if="total > 20" class="text-sm flex gap-2 items-center justify-end">
-          <FaButton size="sm" variant="outline" :disabled="page <= 1 || loading" @click="page--; load()">
-            {{ t('cron.prevPage') }}
-          </FaButton>
-          <span>{{ page }} / {{ Math.ceil(total / 20) }}</span>
-          <FaButton size="sm" variant="outline" :disabled="page * 20 >= total || loading" @click="page++; load()">
-            {{ t('cron.nextPage') }}
-          </FaButton>
+              <FaButton size="sm" variant="ghost" @click="openRuns(row)">
+                {{ t('automation.runLogs') }}
+              </FaButton>
+              <FaButton v-if="row.canEdit" size="sm" variant="ghost" @click="openEditor(row)">
+                {{ t('common.edit') }}
+              </FaButton>
+              <FaDropdown v-if="row.canEdit" :items="actions(row)">
+                <FaButton size="icon-sm" variant="ghost" :title="t('common.operation')" :aria-label="t('common.operation')">
+                  <FaIcon name="i-lucide:ellipsis" />
+                </FaButton>
+              </FaDropdown>
+            </div>
+          </article>
         </div>
-      </div>
-    </FaPageMain>
+        <template v-if="total > 20" #footer>
+          <div class="text-sm ms-auto flex flex-wrap gap-2 items-center">
+            <FaButton size="sm" variant="outline" :disabled="page <= 1 || loading" @click="page--; load()">
+              {{ t('cron.prevPage') }}
+            </FaButton>
+            <span>{{ page }} / {{ Math.ceil(total / 20) }}</span>
+            <FaButton size="sm" variant="outline" :disabled="page * 20 >= total || loading" @click="page++; load()">
+              {{ t('cron.nextPage') }}
+            </FaButton>
+          </div>
+        </template>
+      </YdTableFrame>
+    </YdTablePage>
     <YdWorkflowEditor v-if="editor" v-model="editor" :input="form" :workflow-id="editorID" @saved="saved" />
     <FaModal v-model="logsOpen" :destroy-on-close="true" :title="active ? `${t('automation.runLogs')} · ${active.name}` : t('automation.runLogs')" class="max-w-3xl!">
       <p v-if="logError" role="alert" class="text-sm text-destructive mb-3">

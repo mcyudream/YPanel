@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { NodeItem } from '@/api/modules/node'
 import type { CatalogGroup, RoleItem } from '@/api/modules/role'
+import { useFaModal } from '@fantastic-admin/components'
 import apiNode from '@/api/modules/node'
 import apiRole from '@/api/modules/role'
-import { useFaModal } from '@fantastic-admin/components'
 import { i18n } from '@/locales'
 
 defineOptions({
@@ -136,60 +136,62 @@ onMounted(load)
 </script>
 
 <template>
-  <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="key-round" :size="24" />
-          <span>{{ $t('manage.role.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('manage.role.desc') }}</span>
-      </template>
-      <FaButton size="sm" @click="openCreate">
-        <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('manage.role.createRole') }}
-      </FaButton>
-    </FaPageHeader>
-
-    <FaPageMain>
-      <div class="overflow-x-auto rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <template #actions>
+          <FaButton size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('manage.role.createRole') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <YdTableFrame>
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-3 py-2">{{ $t('manage.role.name') }}</th>
-              <th class="px-3 py-2">{{ $t('manage.role.key') }}</th>
-              <th class="hidden px-3 py-2 md:table-cell">{{ $t('manage.role.permCount') }}</th>
-              <th class="hidden px-3 py-2 lg:table-cell">{{ $t('manage.role.remark') }}</th>
-              <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+              <th class="px-3 py-2">
+                {{ $t('manage.role.name') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('manage.role.key') }}
+              </th>
+              <th class="px-3 py-2 hidden md:table-cell">
+                {{ $t('manage.role.permCount') }}
+              </th>
+              <th class="px-3 py-2 hidden lg:table-cell">
+                {{ $t('manage.role.remark') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('common.operation') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loading && !roles.length">
-              <td colspan="5" class="px-3 py-10 text-center text-muted-foreground">
+              <td colspan="5" class="text-muted-foreground px-3 py-10 text-center">
                 {{ $t('common.loading') }}
               </td>
             </tr>
             <tr v-for="r in roles" :key="r.id" class="border-t transition-colors hover:bg-accent/30">
               <td class="px-3 py-2">
-                <div class="flex items-center gap-2">
+                <div class="flex gap-2 items-center">
                   {{ r.name }}
-                  <span v-if="r.builtin" class="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                  <span v-if="r.builtin" class="text-xs text-primary px-2 py-0.5 rounded-full bg-primary/10">
                     {{ $t('manage.role.builtin') }}
                   </span>
                 </div>
               </td>
-              <td class="px-3 py-2 font-mono text-[13px]">
+              <td class="text-[13px] font-mono px-3 py-2">
                 {{ r.key }}
               </td>
-              <td class="hidden px-3 py-2 tabular-nums md:table-cell">
+              <td class="px-3 py-2 hidden tabular-nums md:table-cell">
                 {{ r.perms.includes('*') ? $t('manage.role.allPerms') : r.perms.length }}
               </td>
-              <td class="hidden px-3 py-2 text-xs text-muted-foreground lg:table-cell">
+              <td class="text-xs text-muted-foreground px-3 py-2 hidden lg:table-cell">
                 {{ r.remark || '—' }}
               </td>
               <td class="px-3 py-2">
-                <div class="flex items-center justify-end gap-1">
+                <div class="flex gap-1 items-center justify-end">
                   <FaButton v-if="!r.builtin" variant="outline" size="sm" @click="openEdit(r)">
                     {{ $t('common.edit') }}
                   </FaButton>
@@ -204,42 +206,42 @@ onMounted(load)
             </tr>
           </tbody>
         </table>
-      </div>
-    </FaPageMain>
+      </YdTableFrame>
+    </YdTablePage>
 
     <!-- 创建/编辑 -->
     <FaModal v-model="editVisible" :title="editTarget ? $t('manage.role.editTitle', { name: editTarget.name }) : $t('manage.role.createRole')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div v-if="!editTarget" class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-sm text-muted-foreground">{{ $t('manage.role.key') }}</span>
+        <div v-if="!editTarget" class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-16">{{ $t('manage.role.key') }}</span>
           <FaInput v-model="editForm.key" :placeholder="$t('manage.role.keyPlaceholder')" class="w-full!" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-sm text-muted-foreground">{{ $t('manage.role.name') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-16">{{ $t('manage.role.name') }}</span>
           <FaInput v-model="editForm.name" class="w-full!" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-sm text-muted-foreground">{{ $t('manage.role.remark') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-16">{{ $t('manage.role.remark') }}</span>
           <FaInput v-model="editForm.remark" class="w-full!" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-sm text-muted-foreground">{{ $t('manage.role.nodeScope') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-16">{{ $t('manage.role.nodeScope') }}</span>
           <div class="flex flex-1 flex-col gap-1.5">
-            <label class="flex cursor-pointer items-center gap-2 text-sm">
+            <label class="text-sm flex gap-2 cursor-pointer items-center">
               <input v-model="editForm.scopeAllNodes" type="checkbox" class="accent-[var(--primary)]">
               {{ $t('manage.role.allNodes') }}
             </label>
-            <div v-if="!editForm.scopeAllNodes" class="flex flex-wrap gap-x-4 gap-y-1.5 pl-6">
+            <div v-if="!editForm.scopeAllNodes" class="pl-6 flex flex-wrap gap-x-4 gap-y-1.5">
               <span v-if="!nodes.length" class="text-xs text-muted-foreground">{{ $t('manage.role.noNodes') }}</span>
-              <label v-for="n in nodes" :key="n.id" class="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+              <label v-for="n in nodes" :key="n.id" class="text-xs text-muted-foreground flex gap-1.5 cursor-pointer items-center">
                 <input v-model="editForm.nodeIds" type="checkbox" :value="n.id" class="accent-[var(--primary)]">
                 {{ n.name }}（{{ n.id === 'local' ? 'local' : `#${n.id}` }}）
               </label>
             </div>
           </div>
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-sm text-muted-foreground">{{ $t('manage.role.dataScope') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-16">{{ $t('manage.role.dataScope') }}</span>
           <YdSelect
             v-model="editForm.dataScope"
             :options="[
@@ -248,12 +250,12 @@ onMounted(load)
             ]"
             size="default"
             button-class="w-full"
-            class="min-w-0 flex-1"
+            class="flex-1 min-w-0"
           />
         </div>
-        <div class="max-h-[40vh] overflow-y-auto rounded-md border p-3">
+        <div class="p-3 border rounded-md max-h-[40vh] overflow-y-auto">
           <div v-for="g in catalog" :key="g.key" class="mb-3 last:mb-0">
-            <label class="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <label class="text-sm font-medium flex gap-2 cursor-pointer items-center">
               <input
                 type="checkbox"
                 class="accent-[var(--primary)]"
@@ -262,8 +264,8 @@ onMounted(load)
               >
               {{ groupTitle(g.key) }}
             </label>
-            <div class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5 pl-6">
-              <label v-for="p in g.perms" :key="p.key" class="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+            <div class="mt-1.5 pl-6 flex flex-wrap gap-x-4 gap-y-1.5">
+              <label v-for="p in g.perms" :key="p.key" class="text-xs text-muted-foreground flex gap-1.5 cursor-pointer items-center">
                 <input v-model="editForm.perms" type="checkbox" :value="p.key" class="accent-[var(--primary)]">
                 {{ permTitle(p.key) }}
               </label>

@@ -263,6 +263,19 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
     box-shadow: -1px 0 0 0 oklch(var(--border)), 1px 0 0 0 oklch(var(--border));
     transition: padding-inline-start 0.3s, padding 0.3s, background-color 0.15s, box-shadow 0.15s;
 
+    &:has(.route-view-shell > .yd-page-fill) {
+      height: 100%;
+      overflow: hidden;
+
+      .main {
+        flex: 1 1 0;
+      }
+
+      .copyright {
+        display: none;
+      }
+    }
+
     .fixed-content-around-area {
       width: calc(100% - var(--g-main-sidebar-actual-width) - var(--g-sub-sidebar-actual-width));
       padding-right: var(--scrollbar-width, 0);
@@ -309,6 +322,10 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
           overflow: auto;
         }
 
+        > :deep(.yd-page-fill) {
+          overflow: hidden;
+        }
+
         :deep(.yp-page-header) {
           flex-shrink: 0;
           padding: 0.75rem 1rem;
@@ -322,7 +339,7 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
           display: none;
         }
 
-        :deep(.yp-page-header:not(:has(.yp-page-header-actions))) {
+        :deep(.yp-page-header:not(:has(.yp-page-header-actions > *))) {
           display: none;
         }
 
@@ -338,34 +355,6 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
           min-width: 0;
           min-height: 0;
         }
-
-        :deep(.yp-page-main-content > :has(.yd-data-table)) {
-          display: flex;
-          flex: 1;
-          flex-direction: column;
-          min-width: 0;
-          min-height: 0;
-        }
-
-        :deep(.yp-page-main-content > .yd-data-table) {
-          flex: 1;
-          min-width: 0;
-          min-height: 0;
-        }
-
-        :deep(.yd-data-table thead th) {
-          font-weight: 600;
-          color: oklch(var(--muted-foreground));
-          background-color: color-mix(in oklab, oklch(var(--muted)) 60%, var(--g-main-area-bg));
-        }
-
-        :deep(.yd-data-table tbody tr) {
-          transition: background-color 0.15s ease;
-        }
-
-        :deep(.yd-data-table tbody tr:hover) {
-          background-color: color-mix(in oklab, oklch(var(--muted)) 45%, transparent);
-        }
       }
     }
 
@@ -375,6 +364,10 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
       margin-inline: auto;
       background-color: oklch(var(--background));
       box-shadow: -1px 0 0 0 oklch(var(--border)), 1px 0 0 0 oklch(var(--border)), 0 -1px 0 0 oklch(var(--border));
+
+      &:empty {
+        display: none;
+      }
     }
   }
 }

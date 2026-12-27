@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { RoleItem } from '@/api/modules/role'
 import type { UserInfo } from '@/api/modules/user'
+import { useFaModal } from '@fantastic-admin/components'
 import apiRole from '@/api/modules/role'
 import apiUser from '@/api/modules/user'
-import { useFaModal } from '@fantastic-admin/components'
 import { i18n } from '@/locales'
 
 defineOptions({
@@ -133,42 +133,44 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="users-round" :size="24" />
-          <span>{{ $t('manage.user.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('manage.user.desc') }}</span>
-      </template>
-      <FaButton size="sm" @click="openCreate">
-        <FaIcon name="i-lucide:user-plus" class="mr-1" /> {{ $t('manage.user.createUser') }}
-      </FaButton>
-    </FaPageHeader>
-
-    <FaPageMain>
-      <div class="overflow-x-auto rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <template #actions>
+          <FaButton size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:user-plus" class="mr-1" /> {{ $t('manage.user.createUser') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <YdTableFrame :scroll-key="page">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-3 py-2">{{ $t('manage.user.username') }}</th>
-              <th class="px-3 py-2">{{ $t('manage.user.nickname') }}</th>
-              <th class="px-3 py-2">{{ $t('manage.user.role') }}</th>
-              <th class="hidden px-3 py-2 md:table-cell">{{ $t('manage.user.lastLogin') }}</th>
-              <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+              <th class="px-3 py-2">
+                {{ $t('manage.user.username') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('manage.user.nickname') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('manage.user.role') }}
+              </th>
+              <th class="px-3 py-2 hidden md:table-cell">
+                {{ $t('manage.user.lastLogin') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('common.operation') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loading && !users.length">
-              <td colspan="5" class="px-3 py-10 text-center text-muted-foreground">
+              <td colspan="5" class="text-muted-foreground px-3 py-10 text-center">
                 {{ $t('common.loading') }}
               </td>
             </tr>
             <tr v-for="u in users" :key="u.id" class="border-t transition-colors hover:bg-accent/30">
-              <td class="px-3 py-2 font-mono text-[13px]">
+              <td class="text-[13px] font-mono px-3 py-2">
                 {{ u.username }}
               </td>
               <td class="px-3 py-2">
@@ -176,17 +178,17 @@ onMounted(() => {
               </td>
               <td class="px-3 py-2">
                 <span
-                  class="rounded-full px-2 py-0.5 text-xs"
+                  class="text-xs px-2 py-0.5 rounded-full"
                   :class="u.roleKey === 'super-admin' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'"
                 >
                   {{ roleName(u.roleKey) }}
                 </span>
               </td>
-              <td class="hidden px-3 py-2 text-xs tabular-nums text-muted-foreground md:table-cell">
+              <td class="text-xs text-muted-foreground px-3 py-2 hidden tabular-nums md:table-cell">
                 {{ u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('zh-CN', { hour12: false }) : $t('manage.user.neverLoggedIn') }}
               </td>
               <td class="px-3 py-2">
-                <div class="flex items-center justify-end gap-1">
+                <div class="flex gap-1 items-center justify-end">
                   <FaButton variant="outline" size="sm" @click="openEdit(u)">
                     {{ $t('common.edit') }}
                   </FaButton>
@@ -198,38 +200,40 @@ onMounted(() => {
             </tr>
           </tbody>
         </table>
-      </div>
-      <div class="mt-3 flex justify-end">
-        <div class="flex items-center gap-2 text-sm text-muted-foreground">
-          <FaButton variant="outline" size="sm" :disabled="page <= 1" @click="page--; load()">
-            {{ $t('manage.audit.prev') }}
-          </FaButton>
-          <span>{{ $t('manage.user.pageInfo', { page, pages: Math.max(1, Math.ceil(total / pageSize)), total }) }}</span>
-          <FaButton variant="outline" size="sm" :disabled="page >= Math.ceil(total / pageSize)" @click="page++; load()">
-            {{ $t('manage.audit.next') }}
-          </FaButton>
-        </div>
-      </div>
-    </FaPageMain>
+        <template #footer>
+          <div class="ms-auto">
+            <div class="text-sm text-muted-foreground flex gap-2 items-center">
+              <FaButton variant="outline" size="sm" :disabled="page <= 1" @click="page--; load()">
+                {{ $t('manage.audit.prev') }}
+              </FaButton>
+              <span>{{ $t('manage.user.pageInfo', { page, pages: Math.max(1, Math.ceil(total / pageSize)), total }) }}</span>
+              <FaButton variant="outline" size="sm" :disabled="page >= Math.ceil(total / pageSize)" @click="page++; load()">
+                {{ $t('manage.audit.next') }}
+              </FaButton>
+            </div>
+          </div>
+        </template>
+      </YdTableFrame>
+    </YdTablePage>
 
     <!-- 创建 -->
     <FaModal v-model="createVisible" :title="$t('manage.user.createUser')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-16 text-sm text-muted-foreground">{{ $t('manage.user.username') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground w-16">{{ $t('manage.user.username') }}</span>
           <FaInput v-model="createForm.username" :placeholder="$t('manage.user.usernamePlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 text-sm text-muted-foreground">{{ $t('manage.user.password') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground w-16">{{ $t('manage.user.password') }}</span>
           <FaInput v-model="createForm.password" type="password" :placeholder="$t('manage.user.passwordPlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 text-sm text-muted-foreground">{{ $t('manage.user.nickname') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground w-16">{{ $t('manage.user.nickname') }}</span>
           <FaInput v-model="createForm.nickname" :placeholder="$t('manage.user.nicknamePlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-sm text-muted-foreground">{{ $t('manage.user.role') }}</span>
-          <YdSelect v-model="createForm.roleId" :options="roleOptions" size="default" button-class="w-full" class="min-w-0 flex-1" />
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-16">{{ $t('manage.user.role') }}</span>
+          <YdSelect v-model="createForm.roleId" :options="roleOptions" size="default" button-class="w-full" class="flex-1 min-w-0" />
         </div>
       </div>
       <template #footer>
@@ -245,16 +249,16 @@ onMounted(() => {
     <!-- 编辑 -->
     <FaModal v-model="editVisible" :title="$t('manage.user.editTitle', { name: editTarget?.username || '' })" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-16 text-sm text-muted-foreground">{{ $t('manage.user.nickname') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground w-16">{{ $t('manage.user.nickname') }}</span>
           <FaInput v-model="editForm.nickname" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-sm text-muted-foreground">{{ $t('manage.user.role') }}</span>
-          <YdSelect v-model="editForm.roleId" :options="roleOptions" size="default" button-class="w-full" class="min-w-0 flex-1" />
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-16">{{ $t('manage.user.role') }}</span>
+          <YdSelect v-model="editForm.roleId" :options="roleOptions" size="default" button-class="w-full" class="flex-1 min-w-0" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-16 text-sm text-muted-foreground">{{ $t('manage.user.newPassword') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground w-16">{{ $t('manage.user.newPassword') }}</span>
           <FaInput v-model="editForm.password" type="password" :placeholder="$t('manage.user.newPasswordPlaceholder')" class="flex-1" />
         </div>
       </div>

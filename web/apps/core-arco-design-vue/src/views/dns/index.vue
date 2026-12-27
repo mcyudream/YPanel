@@ -383,16 +383,21 @@ onMounted(() => {
   loadOverview()
   load()
 })
+
+const serviceVisible = ref(false)
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
+  <div class="yd-page-fill">
+    <YdTablePage>
       <YdTableToolbar>
         <YdNodeSelect v-model="nodeId" button-class="w-44" @loaded="onNodesLoaded" />
         <template #actions>
           <FaButton variant="outline" size="sm" :loading="ovLoading" @click="loadOverview">
             <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="serviceVisible = true">
+            <FaIcon name="i-lucide:activity" /> { $t('dns.card.service') }
           </FaButton>
           <FaButton variant="outline" size="sm" @click="openSettings">
             <FaIcon name="i-lucide:settings" class="mr-1" /> {{ $t('dns.actions.settings') }}
@@ -414,6 +419,47 @@ onMounted(() => {
         </template>
       </YdTableToolbar>
 
+      <YdDataTable
+        :columns="recordColumns"
+        :rows="records"
+        storage-key="dns-records"
+        :empty-text="$t('dns.records.empty')"
+      >
+        <template #cell-domain="{ item: r }">
+          <span class="text-xs font-mono">{{ r.domain }}</span>
+        </template>
+        <template #cell-type="{ item: r }">
+          <span class="text-xs px-2 py-0.5 rounded-full" :class="typeBadge(r.type)">{{ r.type }}</span>
+        </template>
+        <template #cell-target="{ item: r }">
+          <span class="text-xs font-mono">{{ r.target }}</span>
+        </template>
+        <template #cell-status="{ item: r }">
+          <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 items-center" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
+            <span class="rounded-full bg-current size-1.5 inline-block" :class="r.enabled ? 'animate-pulse' : ''" />
+            {{ r.enabled ? $t('common.enabled') : $t('common.disabled') }}
+          </span>
+        </template>
+        <template #cell-comment="{ item: r }">
+          <span class="text-xs text-muted-foreground max-w-48 block truncate" :title="r.comment">{{ r.comment || '—' }}</span>
+        </template>
+        <template #cell-actions="{ item: r }">
+          <div class="flex gap-1 items-center justify-end">
+            <FaButton variant="ghost" size="icon-sm" :title="r.enabled ? $t('common.disabled') : $t('common.enabled')" @click="toggle(r)">
+              <FaIcon :name="r.enabled ? 'i-lucide:pause' : 'i-lucide:play'" class="text-sm" />
+            </FaButton>
+            <FaButton variant="ghost" size="icon-sm" :title="$t('common.edit')" @click="openEdit(r)">
+              <FaIcon name="i-lucide:pen-line" class="text-sm" />
+            </FaButton>
+            <FaButton variant="ghost" size="icon-sm" :title="$t('common.delete')" @click="remove(r)">
+              <FaIcon name="i-lucide:trash" class="text-sm" />
+            </FaButton>
+          </div>
+        </template>
+      </YdDataTable>
+    </YdTablePage>
+
+    <FaModal v-model="serviceVisible" :title="$t('dns.card.service')" :destroy-on-close="true" class="max-w-4xl!">
       <!-- 部署状态卡 -->
       <div class="p-4 border rounded-lg shrink-0 gap-3 grid grid-cols-2 lg:grid-cols-6 md:grid-cols-3">
         <div>
@@ -507,52 +553,6 @@ onMounted(() => {
         <span v-if="ov?.listenIp" class="text-xs text-muted-foreground">{{ $t('dns.check.hint', { ip: ov.listenIp }) }}</span>
       </div>
       <pre v-if="checkOutput" class="text-xs font-mono mt-2 p-3 border rounded-lg bg-muted/30 shrink-0 max-h-48 overflow-auto">{{ checkOutput }}</pre>
-
-      <!-- 解析记录表 -->
-      <div class="mt-6 flex shrink-0 items-center justify-between">
-        <div class="text-sm font-medium">
-          {{ $t('dns.records.title') }}
-        </div>
-      </div>
-      <YdDataTable
-        :columns="recordColumns"
-        :rows="records"
-        storage-key="dns-records"
-        :empty-text="$t('dns.records.empty')"
-      >
-        <template #cell-domain="{ item: r }">
-          <span class="text-xs font-mono">{{ r.domain }}</span>
-        </template>
-        <template #cell-type="{ item: r }">
-          <span class="text-xs px-2 py-0.5 rounded-full" :class="typeBadge(r.type)">{{ r.type }}</span>
-        </template>
-        <template #cell-target="{ item: r }">
-          <span class="text-xs font-mono">{{ r.target }}</span>
-        </template>
-        <template #cell-status="{ item: r }">
-          <span class="text-xs px-2 py-0.5 rounded-full inline-flex gap-1.5 items-center" :class="r.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">
-            <span class="rounded-full bg-current size-1.5 inline-block" :class="r.enabled ? 'animate-pulse' : ''" />
-            {{ r.enabled ? $t('common.enabled') : $t('common.disabled') }}
-          </span>
-        </template>
-        <template #cell-comment="{ item: r }">
-          <span class="text-xs text-muted-foreground max-w-48 block truncate" :title="r.comment">{{ r.comment || '—' }}</span>
-        </template>
-        <template #cell-actions="{ item: r }">
-          <div class="flex gap-1 items-center justify-end">
-            <FaButton variant="ghost" size="icon-sm" :title="r.enabled ? $t('common.disabled') : $t('common.enabled')" @click="toggle(r)">
-              <FaIcon :name="r.enabled ? 'i-lucide:pause' : 'i-lucide:play'" class="text-sm" />
-            </FaButton>
-            <FaButton variant="ghost" size="icon-sm" :title="$t('common.edit')" @click="openEdit(r)">
-              <FaIcon name="i-lucide:pen-line" class="text-sm" />
-            </FaButton>
-            <FaButton variant="ghost" size="icon-sm" :title="$t('common.delete')" @click="remove(r)">
-              <FaIcon name="i-lucide:trash" class="text-sm" />
-            </FaButton>
-          </div>
-        </template>
-      </YdDataTable>
-
       <!-- 接入指引 -->
       <div class="text-xs text-muted-foreground leading-relaxed mt-4 p-3 border border-amber-500/30 rounded-lg bg-amber-500/5 shrink-0">
         <div class="text-foreground font-medium mb-1">
@@ -565,7 +565,7 @@ onMounted(() => {
           {{ $t('dns.guide.p4') }}
         </p>
       </div>
-    </FaPageMain>
+    </FaModal>
 
     <!-- 记录编辑弹窗 -->
     <FaModal v-model="recordModal" :title="editingId ? $t('dns.form.editTitle') : $t('dns.form.createTitle')" :destroy-on-close="true" class="lg:w-[560px]">

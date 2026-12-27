@@ -504,8 +504,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
+  <div class="yd-page-fill">
+    <YdTablePage>
       <YdTableToolbar>
         <span v-if="status?.installed" class="text-xs text-muted-foreground inline-flex gap-1.5 items-center">
           <span class="rounded-full size-1.5 inline-block" :class="status.running ? 'bg-emerald-500' : 'bg-red-500'" />
@@ -550,161 +550,150 @@ onMounted(() => {
         {{ $t('sites.list.notInstalled') }}
       </div>
 
-      <div v-else>
-        <YdDataTable
-          v-model:page="sitePage"
-          v-model:size="sitePageSize"
-          :columns="siteColumns"
-          :rows="sites"
-          storage-key="sites"
-          :loading="loading && !sites.length"
-          :sort-key="sortKey"
-          :sort-order="sortOrder === 1 ? 'asc' : 'desc'"
-          :total="siteTotal"
-          :empty-text="$t('sites.list.noSites')"
-          @sort="onSort"
-          @update:page="load"
-          @update:size="sitePage = 1; load()"
-        >
-          <template #head-select>
-            <input type="checkbox" :checked="allPageSelected" @change="toggleAllPage">
-          </template>
-          <template #cell-select="{ item }">
-            <input type="checkbox" :checked="siteSelected.has(item.id)" @change="toggleSiteSelect(item.id)">
-          </template>
-          <template #cell-name="{ item }">
-            <span class="font-medium">{{ item.name }}</span>
-            <span v-if="item.isDefault" class="text-[10px] text-sky-600 ml-1 px-1.5 py-0.5 rounded-full bg-sky-500/10">{{ $t('common.default') }}</span>
-            <a v-if="item.enabled" :href="`http://${item.domain}`" target="_blank" rel="noopener" class="text-primary ml-1 opacity-60" :title="$t('sites.list.visit')">↗</a>
-          </template>
-          <template #cell-type="{ item }">
-            <span class="text-xs px-2 py-0.5 rounded-full" :class="{ static: 'bg-blue-500/10 text-blue-600', proxy: 'bg-purple-500/10 text-purple-600', php: 'bg-emerald-500/10 text-emerald-600' }[item.type] || 'bg-muted text-muted-foreground'">
-              {{ typeLabel(item.type) }}
+      <YdDataTable
+        v-else
+        v-model:page="sitePage"
+        v-model:size="sitePageSize"
+        :columns="siteColumns"
+        :rows="sites"
+        storage-key="sites"
+        :loading="loading && !sites.length"
+        :sort-key="sortKey"
+        :sort-order="sortOrder === 1 ? 'asc' : 'desc'"
+        :total="siteTotal"
+        :empty-text="$t('sites.list.noSites')"
+        @sort="onSort"
+        @update:page="load"
+        @update:size="sitePage = 1; load()"
+      >
+        <template #head-select>
+          <input type="checkbox" :checked="allPageSelected" @change="toggleAllPage">
+        </template>
+        <template #cell-select="{ item }">
+          <input type="checkbox" :checked="siteSelected.has(item.id)" @change="toggleSiteSelect(item.id)">
+        </template>
+        <template #cell-name="{ item }">
+          <span class="font-medium">{{ item.name }}</span>
+          <span v-if="item.isDefault" class="text-[10px] text-sky-600 ml-1 px-1.5 py-0.5 rounded-full bg-sky-500/10">{{ $t('common.default') }}</span>
+          <a v-if="item.enabled" :href="`http://${item.domain}`" target="_blank" rel="noopener" class="text-primary ml-1 opacity-60" :title="$t('sites.list.visit')">↗</a>
+        </template>
+        <template #cell-type="{ item }">
+          <span class="text-xs px-2 py-0.5 rounded-full" :class="{ static: 'bg-blue-500/10 text-blue-600', proxy: 'bg-purple-500/10 text-purple-600', php: 'bg-emerald-500/10 text-emerald-600' }[item.type] || 'bg-muted text-muted-foreground'">
+            {{ typeLabel(item.type) }}
+          </span>
+        </template>
+        <template #cell-group="{ item }">
+          <span class="text-xs text-muted-foreground">{{ groupNameOf(item) }}</span>
+        </template>
+        <template #cell-domain="{ item }">
+          <span class="text-[13px] font-mono">{{ item.domain }}</span>
+          <span v-if="item.domains?.length" class="text-xs text-muted-foreground"> +{{ item.domains.length }}</span>
+        </template>
+        <template #cell-protocol="{ item }">
+          <span v-if="item.certDomain" class="text-xs text-emerald-600 px-2 py-0.5 rounded-full bg-emerald-500/10">HTTPS</span>
+          <span v-else class="text-xs text-muted-foreground">HTTP</span>
+        </template>
+        <template #cell-expire="{ item }">
+          <template v-if="item.certDomain && item.certNotAfter">
+            <span class="text-xs" :class="(new Date(item.certNotAfter).getTime() - Date.now()) < 0 ? 'text-red-500' : (new Date(item.certNotAfter).getTime() - Date.now()) < 15 * 86400000 ? 'text-amber-500' : 'text-muted-foreground'">
+              {{ new Date(item.certNotAfter).toISOString().slice(0, 10) }}
             </span>
           </template>
-          <template #cell-group="{ item }">
-            <span class="text-xs text-muted-foreground">{{ groupNameOf(item) }}</span>
-          </template>
-          <template #cell-domain="{ item }">
-            <span class="text-[13px] font-mono">{{ item.domain }}</span>
-            <span v-if="item.domains?.length" class="text-xs text-muted-foreground"> +{{ item.domains.length }}</span>
-          </template>
-          <template #cell-protocol="{ item }">
-            <span v-if="item.certDomain" class="text-xs text-emerald-600 px-2 py-0.5 rounded-full bg-emerald-500/10">HTTPS</span>
-            <span v-else class="text-xs text-muted-foreground">HTTP</span>
-          </template>
-          <template #cell-expire="{ item }">
-            <template v-if="item.certDomain && item.certNotAfter">
-              <span class="text-xs" :class="(new Date(item.certNotAfter).getTime() - Date.now()) < 0 ? 'text-red-500' : (new Date(item.certNotAfter).getTime() - Date.now()) < 15 * 86400000 ? 'text-amber-500' : 'text-muted-foreground'">
-                {{ new Date(item.certNotAfter).toISOString().slice(0, 10) }}
-              </span>
-            </template>
-            <span v-else class="text-xs text-muted-foreground">—</span>
-          </template>
-          <template #cell-enabled="{ item }">
-            <button
-              type="button"
-              class="text-xs px-2 py-0.5 rounded-full cursor-pointer transition-colors"
-              :class="item.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'"
-              @click="toggle(item)"
-            >
-              {{ item.enabled ? $t('sites.list.started') : $t('sites.list.stopped') }}
-            </button>
-          </template>
-          <template #cell-remark="{ item }">
-            <input
-              v-if="remarkEditing === item.id"
-              v-model="remarkEditingVal"
-              class="text-xs px-1.5 outline-none border border-input rounded bg-background h-7 w-full focus:border-primary"
-              @keyup.enter="saveRemark(item)"
-              @blur="saveRemark(item)"
-            >
-            <span
-              v-else
-              class="text-xs max-w-40 block cursor-pointer truncate" :class="item.remark ? 'text-foreground' : 'text-muted-foreground/50'"
-              :title="$t('sites.list.clickEditRemark')"
-              @click="startEditRemark(item)"
-            >
-              {{ item.remark || $t('sites.list.remarkPlaceholder') }}
-            </span>
-          </template>
-          <template #cell-actions="{ item }">
-            <div class="flex gap-1 items-center justify-end">
-              <FaButton size="sm" @click="openSiteConfig(item.id, item.domain)">
-                {{ $t('sites.list.config') }}
-              </FaButton>
-              <FaButton v-if="!item.isDefault" variant="ghost" size="sm" :title="$t('sites.list.setDefaultTip')" @click="setDefault(item)">
-                {{ $t('sites.list.setDefault') }}
-              </FaButton>
-              <FaButton variant="ghost" size="sm" :title="$t('sites.list.setExpireTip')" @click="openExpire(item)">
-                {{ $t('sites.list.expire') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" @click="toggle(item)">
-                {{ item.enabled ? $t('sites.list.disable') : $t('common.enabled') }}
-              </FaButton>
-              <FaButton variant="ghost" size="sm" :title="$t('common.owner.title')" @click="openOwner(item.id, item.ownerId)">
-                {{ $t('common.owner.short') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" class="text-red-500!" @click="remove(item)">
-                {{ $t('common.delete') }}
-              </FaButton>
-            </div>
-          </template>
-          <template #footerLeft>
-            <template v-if="siteSelected.size">
-              <span class="text-xs text-primary">{{ $t('sites.list.selectedCount', { n: siteSelected.size }) }}</span>
-              <FaButton variant="outline" size="sm" @click="batchSites('enable')">
-                {{ $t('sites.list.batchEnable') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" @click="batchSites('disable')">
-                {{ $t('sites.list.batchDisable') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" class="text-red-500!" @click="batchSites('delete')">
-                {{ $t('sites.list.batchDelete') }}
-              </FaButton>
-            </template>
-          </template>
-        </YdDataTable>
-
-        <!-- 扫描识别结果 -->
-        <div v-if="scanVisible" class="mt-4 p-4 border rounded-lg bg-background">
-          <div class="mb-3 flex items-center justify-between">
-            <div class="text-sm font-medium flex gap-2 items-center">
-              <YdMorphIcon name="search" :size="16" />
-              {{ $t('sites.list.unadoptedCount', { n: scanResult?.sites.length || 0 }) }}
-            </div>
-            <FaButton variant="ghost" size="icon-sm" @click="scanVisible = false">
-              <FaIcon name="i-lucide:x" class="text-sm" />
+          <span v-else class="text-xs text-muted-foreground">—</span>
+        </template>
+        <template #cell-enabled="{ item }">
+          <button
+            type="button"
+            class="text-xs px-2 py-0.5 rounded-full cursor-pointer transition-colors"
+            :class="item.enabled ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'"
+            @click="toggle(item)"
+          >
+            {{ item.enabled ? $t('sites.list.started') : $t('sites.list.stopped') }}
+          </button>
+        </template>
+        <template #cell-remark="{ item }">
+          <input
+            v-if="remarkEditing === item.id"
+            v-model="remarkEditingVal"
+            class="text-xs px-1.5 outline-none border border-input rounded bg-background h-7 w-full focus:border-primary"
+            @keyup.enter="saveRemark(item)"
+            @blur="saveRemark(item)"
+          >
+          <span
+            v-else
+            class="text-xs max-w-40 block cursor-pointer truncate" :class="item.remark ? 'text-foreground' : 'text-muted-foreground/50'"
+            :title="$t('sites.list.clickEditRemark')"
+            @click="startEditRemark(item)"
+          >
+            {{ item.remark || $t('sites.list.remarkPlaceholder') }}
+          </span>
+        </template>
+        <template #cell-actions="{ item }">
+          <div class="flex gap-1 items-center justify-end">
+            <FaButton size="sm" @click="openSiteConfig(item.id, item.domain)">
+              {{ $t('sites.list.config') }}
+            </FaButton>
+            <FaButton v-if="!item.isDefault" variant="ghost" size="sm" :title="$t('sites.list.setDefaultTip')" @click="setDefault(item)">
+              {{ $t('sites.list.setDefault') }}
+            </FaButton>
+            <FaButton variant="ghost" size="sm" :title="$t('sites.list.setExpireTip')" @click="openExpire(item)">
+              {{ $t('sites.list.expire') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" @click="toggle(item)">
+              {{ item.enabled ? $t('sites.list.disable') : $t('common.enabled') }}
+            </FaButton>
+            <FaButton variant="ghost" size="sm" :title="$t('common.owner.title')" @click="openOwner(item.id, item.ownerId)">
+              {{ $t('common.owner.short') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" class="text-red-500!" @click="remove(item)">
+              {{ $t('common.delete') }}
             </FaButton>
           </div>
-          <div v-if="scanning" class="text-sm text-muted-foreground py-6 text-center">
-            {{ $t('sites.list.scanning') }}
-          </div>
-          <template v-else>
-            <div v-if="!scanResult?.sites.length" class="text-sm text-muted-foreground pb-3">
-              {{ $t('sites.list.noUnadopted') }}
-            </div>
-            <div v-for="d in scanResult?.sites || []" :key="d.file" class="mb-2 px-3 py-2 border rounded-md flex flex-wrap gap-3 items-center">
-              <span class="text-xs font-mono">{{ d.file }}</span>
-              <span class="text-xs text-blue-600 px-2 py-0.5 rounded-full bg-blue-500/10">{{ typeLabel(d.type === 'proxy' ? 'proxy' : 'static') }}</span>
-              <span class="text-xs text-muted-foreground font-mono">{{ d.domain }}</span>
-              <span v-if="d.proxyPass" class="text-xs text-muted-foreground font-mono">→ {{ d.proxyPass }}</span>
-              <FaButton class="ml-auto" size="sm" :loading="adopting === d.file" @click="adopt(d)">
-                {{ $t('sites.list.adoptOne') }}
-              </FaButton>
-            </div>
-            <div v-if="scanResult?.containers.length" class="mt-3 pt-3 border-t">
-              <div class="text-xs text-muted-foreground mb-2">
-                {{ $t('sites.list.detectedContainers') }}
-              </div>
-              <div v-for="c in scanResult.containers" :key="c.name" class="text-xs text-muted-foreground font-mono mb-1">
-                {{ c.name }} · {{ c.image }} · {{ c.ports }}
-              </div>
-            </div>
+        </template>
+        <template #footerLeft>
+          <template v-if="siteSelected.size">
+            <span class="text-xs text-primary">{{ $t('sites.list.selectedCount', { n: siteSelected.size }) }}</span>
+            <FaButton variant="outline" size="sm" @click="batchSites('enable')">
+              {{ $t('sites.list.batchEnable') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" @click="batchSites('disable')">
+              {{ $t('sites.list.batchDisable') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" class="text-red-500!" @click="batchSites('delete')">
+              {{ $t('sites.list.batchDelete') }}
+            </FaButton>
           </template>
-        </div>
+        </template>
+      </YdDataTable>
+    </YdTablePage>
+
+    <FaModal v-model="scanVisible" :title="$t('sites.list.unadoptedCount', { n: scanResult?.sites.length || 0 })" :destroy-on-close="true" class="max-w-3xl!">
+      <div v-if="scanning" class="text-sm text-muted-foreground py-6 text-center">
+        {{ $t('sites.list.scanning') }}
       </div>
-    </FaPageMain>
+      <template v-else>
+        <div v-if="!scanResult?.sites.length" class="text-sm text-muted-foreground pb-3">
+          {{ $t('sites.list.noUnadopted') }}
+        </div>
+        <div v-for="d in scanResult?.sites || []" :key="d.file" class="mb-2 px-3 py-2 border rounded-md flex flex-wrap gap-3 items-center">
+          <span class="text-xs font-mono">{{ d.file }}</span>
+          <span class="text-xs text-blue-600 px-2 py-0.5 rounded-full bg-blue-500/10">{{ typeLabel(d.type === 'proxy' ? 'proxy' : 'static') }}</span>
+          <span class="text-xs text-muted-foreground font-mono">{{ d.domain }}</span>
+          <span v-if="d.proxyPass" class="text-xs text-muted-foreground font-mono">→ {{ d.proxyPass }}</span>
+          <FaButton class="ml-auto" size="sm" :loading="adopting === d.file" @click="adopt(d)">
+            {{ $t('sites.list.adoptOne') }}
+          </FaButton>
+        </div>
+        <div v-if="scanResult?.containers.length" class="mt-3 pt-3 border-t">
+          <div class="text-xs text-muted-foreground mb-2">
+            {{ $t('sites.list.detectedContainers') }}
+          </div>
+          <div v-for="c in scanResult.containers" :key="c.name" class="text-xs text-muted-foreground font-mono mb-1">
+            {{ c.name }} · {{ c.image }} · {{ c.ports }}
+          </div>
+        </div>
+      </template>
+    </FaModal>
 
     <!-- 创建 -->
     <FaModal v-model="createVisible" :title="$t('sites.dialogs.create.title')" :destroy-on-close="true">

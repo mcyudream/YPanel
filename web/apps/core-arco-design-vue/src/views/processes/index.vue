@@ -231,8 +231,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
+  <div class="yd-page-fill">
+    <YdTablePage>
       <YdTableToolbar>
         <YdNodeSelect :model-value="nodeId" :nodes="nodes" @update:model-value="pickNode" />
         <FaInput v-model="keyword" :placeholder="$t('processes.filterPlaceholder')" class="w-44" />
@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
 
       <!-- 进程 -->
       <template v-if="tab === 'processes'">
-        <div class="mt-3 flex-1 min-h-0">
+        <div class="flex flex-1 min-h-0 min-w-0">
           <YdDataTable
             v-model:page="page"
             v-model:size="size"
@@ -300,7 +300,7 @@ onBeforeUnmount(() => {
 
       <!-- 服务 -->
       <template v-else>
-        <div class="mt-3 border rounded-lg flex-1 min-h-0 overflow-auto">
+        <YdTableFrame :scroll-key="page">
           <table class="text-sm w-full">
             <thead class="text-xs text-muted-foreground text-left bg-muted/50">
               <tr>
@@ -369,9 +369,11 @@ onBeforeUnmount(() => {
               </tr>
             </tbody>
           </table>
-        </div>
-        <FaPagination v-model:page="page" v-model:size="size" :total="filteredServices.length" class="mt-3 shrink-0" />
+          <template #footer>
+            <FaPagination v-model:page="page" v-model:size="size" :total="filteredServices.length" />
+          </template>
+        </YdTableFrame>
       </template>
-    </FaPageMain>
+    </YdTablePage>
   </div>
 </template>

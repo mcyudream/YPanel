@@ -9,6 +9,7 @@ export interface DbAdminInstance {
   host: string
   port: number
   running: boolean
+  remark?: string
 }
 
 export interface DbDatabaseInfo { name: string, sizeMb: number, charset?: string }
@@ -27,6 +28,12 @@ export interface DbColumnInfo {
 
 export interface DbIndexInfo { name: string, columns: string[], unique: boolean, primary: boolean }
 
+export interface DbForeignKeyInfo { name: string, column: string, targetSchema: string, targetTable: string, targetColumn: string }
+export interface DbTriggerInfo { name: string, definition: string }
+export interface DbTableDetails { ddl: string, foreignKeys: DbForeignKeyInfo[], triggers: DbTriggerInfo[] }
+
+export interface DbBrowseFilter { column: string, op: 'eq' | 'contains' | 'is_null' | 'is_not_null', value?: string }
+
 export interface DbQueryResult { columns: string[], rows: unknown[][], elapsed: string }
 
 export interface DbPagedResult { columns: string[], rows: unknown[][], total: number, offset: number, limit: number, elapsed: string }
@@ -39,6 +46,7 @@ export interface BrowseReq {
   sortDir?: string
   offset: number
   limit: number
+  filters?: DbBrowseFilter[]
 }
 
 export interface RowEditReq { db: string, schema?: string, table: string, pk?: Record<string, unknown>, values?: Record<string, unknown> }
@@ -89,9 +97,13 @@ export interface DbAuditItem {
 }
 
 const GET = 'api/v1/plugin/db-admin'
-const q = (params: Record<string, string | number | undefined>) => {
+function q(params: Record<string, string | number | undefined>) {
   const u = new URLSearchParams()
-  Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') u.set(k, String(v)) })
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') {
+      u.set(key, String(value))
+    }
+  }
   const s = u.toString()
   return s ? `?${s}` : ''
 }
@@ -133,12 +145,16 @@ export default {
     const res = await api.get(`${GET}/${id}/pk${q({ db, table, schema })}`, { silent: true })
     return res.data as string[]
   },
-  query: async (id: number, db: string, sql: string, limit?: number) => {
-    const res = await api.post(`${GET}/${id}/query`, { db, sql, limit }, { timeout: 60000 })
+  tableDetails: async (id: number, db: string, table: string, schema?: string) => {
+    const res = await api.get(`${GET}/${id}/ddl${q({ db, table, schema, details: 'true' })}`, { silent: true })
+    return res.data as DbTableDetails
+  },
+  query: async (id: number, db: string, sql: string, limit?: number, signal?: AbortSignal) => {
+    const res = await api.post(`${GET}/${id}/query`, { db, sql, limit }, { timeout: 60000, silent: true, signal })
     return res.data as DbQueryResult
   },
-  browse: async (id: number, req: BrowseReq) => {
-    const res = await api.post(`${GET}/${id}/browse`, req, { timeout: 60000 })
+  browse: async (id: number, req: BrowseReq, signal?: AbortSignal) => {
+    const res = await api.post(`${GET}/${id}/browse`, req, { timeout: 60000, silent: true, signal })
     return res.data as DbPagedResult
   },
   rowInsert: async (id: number, req: RowEditReq) => {

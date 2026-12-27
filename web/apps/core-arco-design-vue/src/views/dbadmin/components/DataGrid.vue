@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // 通用数据网格：查询结果（只读）/ 表浏览（可编辑：单元格改写、行删除、行插入、CSV 导出）。
 import type { ComponentPublicInstance } from 'vue'
+import YdTableFrame from '@/components/YdTableFrame/index.vue'
 import { i18n } from '@/locales'
+import { useDbConfirmation } from '../composables/useDbConfirmation'
 
 const props = defineProps<{
   columns: string[]
@@ -10,23 +12,43 @@ const props = defineProps<{
   offset?: number
   limit?: number
   loading?: boolean
+  loadFailed?: boolean
   elapsed?: string
+  sortable?: boolean
+  sortColumn?: string
+  sortDirection?: 'asc' | 'desc'
   /** 表浏览模式开启编辑（需配合 pk 列名） */
   editable?: boolean
   pkColumns?: string[]
   columnMeta?: { name: string, dataType: string, nullable: boolean }[]
   saveRows?: (changes: { pk: Record<string, unknown>, values: Record<string, unknown> }[]) => Promise<boolean[]>
   insertRow?: (values: Record<string, unknown>) => Promise<boolean>
+  deleteRow?: (pk: Record<string, unknown>) => Promise<boolean>
 }>()
 
 const emit = defineEmits<{
   page: [offset: number]
-  rowDelete: [pk: Record<string, unknown>]
+  size: [size: number]
   sort: [col: string]
 }>()
 
 const toast = useFaToast()
-const modal = useFaModal()
+const confirm = useDbConfirmation()
+const frame = useTemplateRef<InstanceType<typeof YdTableFrame>>('frame')
+const columnsOpen = ref(false)
+const hiddenColumns = ref(new Set<number>())
+const allColumns = computed(() => props.columns.map((name, index) => ({ name, index })))
+const visibleColumns = computed(() => allColumns.value.filter(col => !hiddenColumns.value.has(col.index)))
+const sizeOptions = [20, 50, 100, 200, 500]
+
+function toggleColumn(index: number) {
+  if (hiddenColumns.value.has(index)) {
+    hiddenColumns.value.delete(index)
+  }
+  else if (visibleColumns.value.length > 1) {
+    hiddenColumns.value.add(index)
+  }
+}
 
 // ---- 单元格显示 ----
 function display(v: unknown): string {
@@ -50,20 +72,31 @@ function isNull(v: unknown) {
 
 // ---- 列宽拖动 ----
 const colWidths = ref<Record<number, number>>({})
-let resizing = { col: -1, startX: 0, startW: 0 }
+const gridWidth = computed(() => (props.editable ? 44 : 0) + visibleColumns.value.reduce((total, col) => total + (colWidths.value[col.index] ?? 156), 0))
+let finishResize: (() => void) | undefined
 
-function startResize(e: MouseEvent, idx: number) {
-  resizing = { col: idx, startX: e.clientX, startW: colWidths.value[idx] ?? 160 }
-  const onMove = (ev: MouseEvent) => {
-    colWidths.value[resizing.col] = Math.max(60, resizing.startW + ev.clientX - resizing.startX)
+function startResize(e: MouseEvent, index: number) {
+  finishResize?.()
+  const startX = e.clientX
+  const startWidth = (e.currentTarget as HTMLElement).closest('th')?.offsetWidth ?? 156
+  const move = (ev: MouseEvent) => {
+    colWidths.value[index] = Math.min(640, Math.max(72, startWidth + ev.clientX - startX))
   }
-  const onUp = () => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
+  const finish = () => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', finish)
+    finishResize = undefined
   }
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
+  finishResize = finish
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', finish, { once: true })
 }
+
+onBeforeUnmount(() => finishResize?.())
+watch(() => JSON.stringify(props.columns), () => {
+  hiddenColumns.value.clear()
+  colWidths.value = {}
+})
 
 // ---- 脏单元格（批量保存） ----
 const dirty = ref(new Map<string, { pk: Record<string, unknown>, values: Record<string, unknown> }>())
@@ -72,11 +105,11 @@ function pkOf(ri: number): Record<string, unknown> | null {
   if (!props.pkColumns?.length) {
     return null
   }
-  const pk: Record<string, unknown> = {}
+  const pk: Record<string, unknown> = Object.create(null)
   for (const c of props.pkColumns) {
     const ci = props.columns.indexOf(c)
     const value = props.rows[ri]?.[ci]
-    if (ci < 0 || value === undefined || value === null) {
+    if (ci < 0 || value === undefined || value === null || (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value))) {
       return null
     }
     pk[c] = value
@@ -91,6 +124,9 @@ const rowIdentity = computed(() => props.rows.map((_, index) => {
 const dirtyValues = computed(() => rowIdentity.value.map(row => row ? dirty.value.get(row.key)?.values : undefined))
 const dirtyCount = computed(() => dirty.value.size)
 const saving = ref(false)
+const deleting = ref(false)
+const inserting = ref(false)
+const editing = ref<{ ri: number, ci: number, text: string } | null>(null)
 
 function markDirty(ri: number, col: string, value: unknown) {
   const row = rowIdentity.value[ri]
@@ -100,12 +136,23 @@ function markDirty(ri: number, col: string, value: unknown) {
 }
 
 async function saveDirty() {
-  if (saving.value || !props.saveRows) {
+  if (saving.value || deleting.value || props.loading || !props.saveRows) {
     return
   }
+  commitCell()
   const entries = [...dirty.value.entries()]
+  if (!entries.length) {
+    return
+  }
   saving.value = true
   try {
+    const accepted = await confirm({
+      title: i18n.global.t('dbadmin.common.saveChanges'),
+      content: i18n.global.t('dbadmin.grid.saveConfirm', { n: entries.length }),
+    })
+    if (!accepted) {
+      return
+    }
     const saved = await props.saveRows(entries.map(([, change]) => change))
     for (const [index, [key]] of entries.entries()) {
       if (saved[index]) {
@@ -119,30 +166,56 @@ async function saveDirty() {
 }
 
 function discardDirty() {
+  editing.value = null
   dirty.value.clear()
 }
+
+async function prepareToLeave() {
+  if (saving.value || deleting.value || inserting.value) {
+    return false
+  }
+  commitCell()
+  if (!dirtyCount.value) {
+    return true
+  }
+  const accepted = await confirm({
+    title: i18n.global.t('dbadmin.grid.discard'),
+    content: i18n.global.t('dbadmin.grid.discardConfirm', { n: dirtyCount.value }),
+    danger: true,
+  })
+  if (accepted) {
+    discardDirty()
+  }
+  return accepted
+}
+
+defineExpose({ prepareToLeave })
 
 // ---- 行删除 ----
 async function delRow(ri: number) {
   const pk = pkOf(ri)
-  if (!pk) {
-    toast.warning(i18n.global.t('dbadmin.grid.noPkDelete'))
+  if (!pk || deleting.value || saving.value || props.loading || !props.deleteRow) {
     return
   }
-  const ok = await modal.confirm({
-    title: i18n.global.t('dbadmin.common.deleteRow'),
-    content: i18n.global.t('dbadmin.grid.deleteRowConfirm', { n: ri + 1, pk: (props.pkColumns ?? []).map(c => `${c}=${display(pk[c])}`).join(', ') }),
-  })
-  if (ok) {
-    dirty.value.delete(JSON.stringify(pk))
-    emit('rowDelete', pk)
+  deleting.value = true
+  try {
+    const accepted = await confirm({
+      danger: true,
+      title: i18n.global.t('dbadmin.common.deleteRow'),
+      content: i18n.global.t('dbadmin.grid.deleteRowConfirm', { n: (props.offset ?? 0) + ri + 1, pk: (props.pkColumns ?? []).map(c => `${c}=${display(pk[c])}`).join(', ') }),
+    })
+    if (accepted && await props.deleteRow(pk)) {
+      dirty.value.delete(JSON.stringify(pk))
+    }
+  }
+  finally {
+    deleting.value = false
   }
 }
 
 // ---- 行插入 ----
 const insertOpen = ref(false)
 const insertValues = ref<Record<string, string>>({})
-const inserting = ref(false)
 
 function openInsert() {
   insertValues.value = Object.fromEntries(props.columns.map(c => [c, '']))
@@ -153,7 +226,7 @@ async function submitInsert() {
   if (inserting.value || !props.insertRow) {
     return
   }
-  const values: Record<string, unknown> = {}
+  const values: Record<string, unknown> = Object.create(null)
   for (const [k, v] of Object.entries(insertValues.value)) {
     if (v !== '') {
       values[k] = coerce(k, v)
@@ -180,7 +253,7 @@ function coerce(col: string, raw: string): unknown {
   const t = meta?.dataType.toLowerCase() ?? ''
   if (t.includes('int') || t.includes('numeric') || t.includes('decimal') || t.includes('real') || t.includes('double') || t.includes('float')) {
     const n = Number(raw)
-    if (!Number.isNaN(n)) {
+    if (raw.trim() && Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n))) {
       return n
     }
   }
@@ -198,23 +271,28 @@ function coerce(col: string, raw: string): unknown {
   return raw
 }
 
-// ---- CSV 导出 ----
-function csvCell(v: unknown) {
-  const s = v === null || v === undefined ? '' : display(v)
-  return `"${s.replaceAll('"', '""')}"`
+function csvCell(value: unknown) {
+  let text = isNull(value) ? '' : display(value)
+  // 文本值前缀避免电子表格把单元格内容解释为公式。
+  if (typeof value === 'string' && (/^\s*[=+\-@＝＋－＠]/.test(text) || /^[\t\r\n]/.test(text))) {
+    text = `'${text}`
+  }
+  return `"${text.replaceAll('"', '""')}"`
 }
 
-function exportCsv() {
-  const lines = [props.columns.map(csvCell).join(',')]
-  for (const row of props.rows) {
-    lines.push(row.map(csvCell).join(','))
-  }
-  const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = `export-${Date.now()}.csv`
-  a.click()
-  URL.revokeObjectURL(a.href)
+function exportRows(format: 'csv' | 'json') {
+  const columns = visibleColumns.value.map(col => col.name)
+  const rows = props.rows.map(row => visibleColumns.value.map(col => row[col.index]))
+  const content = format === 'csv'
+    ? `\uFEFF${[columns, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')}`
+    : JSON.stringify({ columns, rows }, null, 2)
+  const blob = new Blob([content], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' })
+  const anchor = document.createElement('a')
+  const url = URL.createObjectURL(blob)
+  anchor.href = url
+  anchor.download = `export-${Date.now()}.${format}`
+  anchor.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 // ---- 分页 ----
@@ -232,16 +310,15 @@ const page = computed(() => {
 })
 
 function gotoPage(p: number) {
-  if (page.value) {
+  if (page.value && !props.loading && p !== page.value.cur) {
     emit('page', (p - 1) * page.value.lim)
   }
 }
 
 // ---- 单元格编辑（双击就地 input，Enter/失焦记入脏集合，批量保存） ----
-const editing = ref<{ ri: number, ci: number, text: string } | null>(null)
 
 function beginCell(ri: number, ci: number) {
-  if (!props.editable || saving.value || !rowIdentity.value[ri]) {
+  if (!props.editable || props.loading || saving.value || deleting.value || !rowIdentity.value[ri]) {
     return
   }
   const original = cellValue(ri, ci)
@@ -279,6 +356,8 @@ watch(() => props.rows, () => {
   editing.value = null
 })
 
+watch(() => [props.offset, props.limit, props.sortColumn, props.sortDirection], () => frame.value?.scrollToStart())
+
 function onCellKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter') {
     e.preventDefault()
@@ -291,109 +370,154 @@ function onCellKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="flex flex-col size-full min-h-0 min-w-0">
-    <div class="border rounded-lg flex-1 min-h-0 overflow-auto" :aria-busy="loading">
-      <table class="text-xs w-max">
-        <thead class="text-left bg-muted/80 top-0 sticky z-10 backdrop-blur">
-          <tr>
-            <th v-if="editable" class="px-2 py-1.5 border-b w-8" />
-            <th
-              v-for="(c, ci) in columns"
-              :key="c"
-              class="font-mono px-2 py-1.5 border-b whitespace-nowrap relative"
-              :style="{ width: `${colWidths[ci] ?? 160}px`, minWidth: `${colWidths[ci] ?? 160}px` }"
-              :title="$t('dbadmin.grid.sortBy', { col: c })"
+  <YdTableFrame ref="frame" class="db-data-grid" :aria-busy="loading">
+    <template v-if="columns.length || editable || $slots.filters" #toolbar>
+      <YdTableToolbar>
+        <slot name="filters" />
+        <template #actions>
+          <FaButton v-if="editable" size="sm" variant="outline" :disabled="loading || saving || deleting || !columns.length" @click="openInsert">
+            <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.grid.insertRow') }}
+          </FaButton>
+          <FaButton size="sm" variant="outline" :disabled="columns.length < 2 || !!editing" @click="columnsOpen = true">
+            <FaIcon name="i-lucide:columns-3" /> {{ $t('dbadmin.meta.columnsLabel') }}
+          </FaButton>
+          <FaDropdown :items="[[{ label: 'CSV', handle: () => exportRows('csv') }, { label: 'JSON', handle: () => exportRows('json') }]]">
+            <FaButton size="sm" variant="outline" :disabled="loading || !columns.length" :title="$t('dbadmin.grid.exportLoaded')">
+              <FaIcon name="i-lucide:download" /> {{ $t('common.export') }}
+            </FaButton>
+          </FaDropdown>
+        </template>
+      </YdTableToolbar>
+    </template>
+    <table class="text-xs min-w-full table-fixed" :style="{ width: `${gridWidth}px` }">
+      <colgroup>
+        <col v-if="editable" style="width: 44px;">
+        <col v-for="{ index } in visibleColumns" :key="index" :style="{ width: `${colWidths[index] ?? 156}px` }">
+      </colgroup>
+      <thead class="text-left">
+        <tr>
+          <th v-if="editable" class="px-2 py-1.5 border-b w-8" />
+          <th
+            v-for="{ name: c, index: ci } in visibleColumns"
+            :key="ci"
+            scope="col"
+            class="font-mono px-2 py-1.5 border-b whitespace-nowrap relative"
+            :aria-sort="sortColumn === c ? (sortDirection === 'desc' ? 'descending' : 'ascending') : undefined"
+            :title="$t('dbadmin.grid.sortBy', { col: c })"
+          >
+            <FaButton v-if="sortable" variant="ghost" size="sm" class="text-xs font-mono px-1 max-w-full" :disabled="loading || saving || deleting" :aria-label="$t('dbadmin.grid.sortBy', { col: c })" @click="emit('sort', c)">
+              <span class="truncate">{{ c }}</span><FaIcon :name="sortColumn === c ? (sortDirection === 'desc' ? 'i-lucide:arrow-down' : 'i-lucide:arrow-up') : 'i-lucide:arrow-up-down'" class="text-muted-foreground shrink-0" />
+            </FaButton>
+            <span v-else>{{ c }}</span>
+            <span
+              v-if="pkColumns?.includes(c)"
+              class="text-[9px] text-amber-600 ml-1 px-1 rounded bg-amber-500/20"
+              :title="$t('dbadmin.grid.pk')"
+            >PK</span>
+            <span
+              class="h-full w-1 cursor-col-resize right-0 top-0 absolute hover:bg-primary/40"
+              @click.stop
+              @mousedown.stop="startResize($event, ci)"
+            />
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-if="loading && !rows.length">
+          <td :colspan="Math.max(1, visibleColumns.length + (editable ? 1 : 0))" class="text-muted-foreground px-3 py-6 text-center">
+            {{ $t('common.loading') }}
+          </td>
+        </tr>
+        <tr v-else-if="!rows.length && !loadFailed">
+          <td :colspan="Math.max(1, visibleColumns.length + (editable ? 1 : 0))" class="text-muted-foreground px-3 py-6 text-center">
+            {{ $t('dbadmin.grid.noData') }}
+          </td>
+        </tr>
+        <tr v-for="(row, ri) in rows" :key="ri" class="border-t hover:bg-accent/30">
+          <td v-if="editable" class="px-1 text-center border-t">
+            <FaButton
+              variant="ghost" size="icon-sm"
+              class="text-muted-foreground hover:text-destructive!"
+              :disabled="saving || deleting || loading || !rowIdentity[ri]" :aria-label="$t('dbadmin.common.deleteRow')"
+              :title="$t('dbadmin.common.deleteRow')"
+              @click="delRow(ri)"
             >
-              <FaButton v-if="editable" variant="ghost" size="sm" class="text-xs font-mono px-1 max-w-full" :aria-label="$t('dbadmin.grid.sortBy', { col: c })" @click="emit('sort', c)">
-                <span class="truncate">{{ c }}</span><FaIcon name="i-lucide:arrow-up-down" class="text-muted-foreground shrink-0" />
-              </FaButton>
-              <span v-else>{{ c }}</span>
-              <span
-                v-if="pkColumns?.includes(c)"
-                class="text-[9px] text-amber-600 ml-1 px-1 rounded bg-amber-500/20"
-                :title="$t('dbadmin.grid.pk')"
-              >PK</span>
-              <span
-                class="h-full w-1 cursor-col-resize right-0 top-0 absolute hover:bg-primary/40"
-                @click.stop
-                @mousedown.stop="startResize($event, ci)"
-              />
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="loading">
-            <td :colspan="columns.length + 1" class="text-muted-foreground px-3 py-6 text-center">
-              {{ $t('common.loading') }}
-            </td>
-          </tr>
-          <tr v-else-if="!rows.length">
-            <td :colspan="columns.length + 1" class="text-muted-foreground px-3 py-6 text-center">
-              {{ $t('dbadmin.grid.noData') }}
-            </td>
-          </tr>
-          <tr v-for="(row, ri) in loading ? [] : rows" :key="ri" class="border-t hover:bg-accent/30">
-            <td v-if="editable" class="px-1 text-center border-t">
-              <FaButton
-                variant="ghost" size="icon-sm"
-                class="text-muted-foreground hover:text-destructive!"
-                :disabled="saving || !rowIdentity[ri]" :aria-label="$t('dbadmin.common.deleteRow')"
-                :title="$t('dbadmin.common.deleteRow')"
-                @click="delRow(ri)"
-              >
-                <YdMorphIcon name="trash" :size="13" />
-              </FaButton>
-            </td>
-            <td v-for="(cell, ci) in row" :key="ci" class="px-2 py-1 align-top border-t">
-              <FaInput
-                v-if="editing && editing.ri === ri && editing.ci === ci"
-                :ref="focusCellInput"
-                v-model="editing.text"
-                class="h-8 w-full" input-class="font-mono text-xs" :aria-label="columns[ci]"
-                @keydown="onCellKeydown"
-                @blur="commitCell"
-              />
-              <FaButton
-                v-else-if="editable && rowIdentity[ri]" variant="ghost" size="sm"
-                class="text-xs font-mono font-normal px-1 h-8 max-w-72 justify-start"
-                :class="{ 'bg-amber-500/15': dirtyValues[ri]?.[columns[ci]] !== undefined, 'text-muted-foreground italic': isNull(cellValue(ri, ci)) }"
-                :title="display(cellValue(ri, ci))" @click="beginCell(ri, ci)"
-              >
-                <span class="truncate">{{ display(cellValue(ri, ci)) }}</span>
-              </FaButton>
-              <span
-                v-else
-                class="font-mono max-w-72 block truncate"
-                :class="{ 'text-muted-foreground/60 italic': isNull(cell) }"
-                :title="display(cell)"
-              >{{ display(cell) }}</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+              <YdMorphIcon name="trash" :size="13" />
+            </FaButton>
+          </td>
+          <td v-for="{ index: ci } in visibleColumns" :key="ci" class="px-2 py-1 align-top border-t">
+            <FaInput
+              v-if="editing && editing.ri === ri && editing.ci === ci"
+              :ref="focusCellInput"
+              v-model="editing.text"
+              class="h-8 w-full" input-class="font-mono text-xs" :aria-label="columns[ci]"
+              @keydown="onCellKeydown"
+              @blur="commitCell"
+            />
+            <FaButton
+              v-else-if="editable && rowIdentity[ri]" variant="ghost" size="sm"
+              class="text-xs font-mono font-normal px-1 h-8 max-w-full justify-start"
+              :class="{ 'bg-amber-500/15': dirtyValues[ri]?.[columns[ci]] !== undefined, 'text-muted-foreground italic': isNull(cellValue(ri, ci)) }"
+              :title="display(cellValue(ri, ci))" @click="beginCell(ri, ci)"
+            >
+              <span class="truncate">{{ display(cellValue(ri, ci)) }}</span>
+            </FaButton>
+            <span
+              v-else
+              class="font-mono max-w-72 block truncate"
+              :class="{ 'text-muted-foreground/60 italic': isNull(row[ci]) }"
+              :title="display(row[ci])"
+            >{{ display(row[ci]) }}</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <template #footer>
+      <div class="text-xs text-muted-foreground flex flex-wrap gap-2 items-center" role="status">
+        <span v-if="loading">{{ $t('common.loading') }}</span>
+        <span v-else-if="total !== undefined">{{ $t('dbadmin.grid.totalRows', { n: total }) }}</span>
+        <span v-else>{{ $t('dbadmin.grid.rowsCount', { n: rows.length }) }}</span>
+        <span v-if="elapsed">{{ $t('dbadmin.grid.elapsed', { t: elapsed }) }}</span>
+      </div>
+      <div v-if="dirtyCount" class="flex flex-wrap gap-2 items-center">
+        <span class="text-xs text-amber-600">{{ $t('dbadmin.grid.pendingRows', { n: dirtyCount }) }}</span>
+        <FaButton size="sm" variant="outline" :disabled="saving || deleting" @click="discardDirty">
+          {{ $t('dbadmin.grid.discard') }}
+        </FaButton>
+        <FaButton size="sm" :disabled="loading || deleting" :loading="saving" @click="saveDirty">
+          {{ $t('dbadmin.common.saveChanges') }}
+        </FaButton>
+      </div>
+      <YdSelect
+        v-if="page" :model-value="page.lim" :disabled="loading || saving || deleting"
+        :options="sizeOptions.map(value => ({ value, label: $t('dbadmin.grid.perPage', { n: value }) }))"
+        @update:model-value="emit('size', Number($event))"
+      />
+      <FaPagination
+        v-if="page && page.pages > 1" :page="page.cur" :size="page.lim" :total="total ?? 0"
+        layout="pager, jumper" @update:page="gotoPage"
+      />
+    </template>
 
-    <!-- 底部工具条 -->
-    <div class="text-xs text-muted-foreground pt-2 flex flex-wrap gap-2 items-center">
-      <span v-if="total !== undefined">{{ $t('dbadmin.grid.totalRows', { n: total }) }}</span>
-      <span v-else>{{ $t('dbadmin.grid.rowsCount', { n: rows.length }) }}</span>
-      <span v-if="elapsed">{{ $t('dbadmin.grid.elapsed', { t: elapsed }) }}</span>
-      <FaPagination v-if="page && page.pages > 1" :page="page.cur" :size="page.lim" :total="total ?? 0" layout="pager" class="max-w-full overflow-x-auto" @update:page="gotoPage" />
-      <span class="flex-1" />
-      <span v-if="dirtyCount" class="text-amber-600">{{ $t('dbadmin.grid.pendingRows', { n: dirtyCount }) }}</span>
-      <FaButton v-if="dirtyCount" size="sm" variant="outline" :disabled="saving" @click="discardDirty">
-        {{ $t('dbadmin.grid.discard') }}
-      </FaButton>
-      <FaButton v-if="dirtyCount" size="sm" :loading="saving" @click="saveDirty">
-        {{ $t('dbadmin.common.saveChanges') }}
-      </FaButton>
-      <FaButton v-if="editable" size="sm" variant="outline" :disabled="loading || saving || !columns.length" @click="openInsert">
-        <YdMorphIcon name="plus" :size="12" /> {{ $t('dbadmin.grid.insertRow') }}
-      </FaButton>
-      <FaButton size="sm" variant="outline" :disabled="loading || !columns.length" @click="exportCsv">
-        <YdMorphIcon name="download" :size="12" /> {{ $t('dbadmin.grid.exportCsv') }}
-      </FaButton>
-    </div>
+    <FaModal v-model="columnsOpen" :destroy-on-close="true" :title="$t('dbadmin.meta.columnsLabel')" class="max-w-md!">
+      <div class="gap-2 grid grid-cols-1 sm:grid-cols-2">
+        <label v-for="{ name, index } in allColumns" :key="index" class="text-sm flex gap-2 min-w-0 items-center">
+          <input
+            type="checkbox" :checked="!hiddenColumns.has(index)"
+            :disabled="!hiddenColumns.has(index) && visibleColumns.length === 1" @change="toggleColumn(index)"
+          >
+          <span class="font-mono truncate" :title="name">{{ name }}</span>
+        </label>
+      </div>
+      <template #footer>
+        <FaButton variant="outline" @click="hiddenColumns.clear()">
+          {{ $t('dbadmin.grid.showAllColumns') }}
+        </FaButton>
+        <FaButton @click="columnsOpen = false">
+          {{ $t('common.close') }}
+        </FaButton>
+      </template>
+    </FaModal>
 
     <!-- 插入行弹窗 -->
     <FaModal v-model="insertOpen" :destroy-on-close="true" :title="$t('dbadmin.grid.insertRow')" class="max-w-xl!">
@@ -422,5 +546,5 @@ function onCellKeydown(e: KeyboardEvent) {
         </FaButton>
       </template>
     </FaModal>
-  </div>
+  </YdTableFrame>
 </template>

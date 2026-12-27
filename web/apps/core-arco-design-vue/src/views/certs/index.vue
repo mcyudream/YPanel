@@ -421,8 +421,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
+  <div class="yd-page-fill">
+    <YdTablePage>
       <YdTableToolbar>
         <FaInput v-model="keyword" :placeholder="$t('certs.searchPlaceholder')" class="w-56!" />
         <span class="text-xs text-muted-foreground">{{ $t('common.total', { n: filteredCerts.length }) }}</span>
@@ -516,7 +516,7 @@ onMounted(() => {
           </div>
         </template>
       </YdDataTable>
-    </FaPageMain>
+    </YdTablePage>
 
     <!-- 申请证书 -->
     <FaModal v-model="issueVisible" :title="$t('certs.issue')" :destroy-on-close="true">

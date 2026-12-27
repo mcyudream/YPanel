@@ -166,37 +166,28 @@ async function doAdopt(row: MiddlewareInstance) {
 </script>
 
 <template>
-  <div class="p-4 flex flex-col gap-4">
-    <header class="flex flex-wrap gap-2 items-center">
-      <div class="flex-1 min-w-0">
-        <h1 class="text-lg font-semibold">
-          中间件
-        </h1>
-        <p class="text-xs text-muted-foreground mt-1">
-          自动发现当前节点的容器，并关联已有纳管记录；外部登记在各节点均可见。
-        </p>
-      </div>
-      <div class="flex flex-wrap gap-2 items-center max-md:w-full">
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
         <YdNodeSelect v-model="node" @loaded="onNodesLoaded" />
         <FaInput v-model="keyword" placeholder="搜索实例、容器或类型" class="max-md:flex-1 w-48!" />
-        <FaButton variant="outline" size="sm" :loading="loading" @click="load">
-          刷新发现
-        </FaButton>
-        <FaButton size="sm" :disabled="!types.length" @click="openAdd">
-          登记外部实例
-        </FaButton>
+        <template #actions>
+          <FaButton variant="outline" size="sm" :loading="loading" @click="load">
+            刷新发现
+          </FaButton>
+          <FaButton size="sm" :disabled="!types.length" @click="openAdd">
+            登记外部实例
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <div v-if="loadError || discoveryError" role="alert" class="text-sm p-3 border border-destructive/30 rounded-lg bg-destructive/5">
+        {{ loadError || discoveryError }}
+        <p class="text-xs text-muted-foreground mt-1">
+          {{ loadError ? '请刷新重试；如有上次读取的记录，会继续保留。' : '已保留登记与数据库纳管记录，容器状态暂不可用。请检查所选节点连接和 Docker 服务后刷新。' }}
+        </p>
       </div>
-    </header>
 
-    <div v-if="loadError || discoveryError" role="alert" class="text-sm p-3 border border-destructive/30 rounded-lg bg-destructive/5">
-      {{ loadError || discoveryError }}
-      <p class="text-xs text-muted-foreground mt-1">
-        {{ loadError ? '请刷新重试；如有上次读取的记录，会继续保留。' : '已保留登记与数据库纳管记录，容器状态暂不可用。请检查所选节点连接和 Docker 服务后刷新。' }}
-      </p>
-    </div>
-
-    <FaCard :padding="false">
-      <div class="overflow-x-auto">
+      <YdTableFrame>
         <table class="text-sm w-full">
           <thead class="text-xs text-muted-foreground text-left bg-muted/40">
             <tr>
@@ -305,8 +296,8 @@ async function doAdopt(row: MiddlewareInstance) {
             </tr>
           </tbody>
         </table>
-      </div>
-    </FaCard>
+      </YdTableFrame>
+    </YdTablePage>
 
     <FaModal v-model="showAdd" title="登记外部中间件" :footer="false" class="max-w-2xl!" :close-on-click-overlay="!addSaving">
       <p class="text-xs text-muted-foreground mb-4">

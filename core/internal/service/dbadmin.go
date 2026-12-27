@@ -11,6 +11,7 @@ import (
 
 	"github.com/ypanel/core/internal/dbdriver"
 	"github.com/ypanel/core/internal/model"
+	"github.com/ypanel/core/internal/rbac"
 	"github.com/ypanel/shared/errs"
 )
 
@@ -43,12 +44,26 @@ func (s *DBAdminService) Instances(ctx context.Context) ([]map[string]any, error
 
 // Databases 库列表（复用 M4）。
 func (s *DBAdminService) Databases(ctx context.Context, instanceID uint) ([]dbdriver.DatabaseInfo, error) {
+	if _, err := s.instanceForCaller(ctx, instanceID); err != nil {
+		return nil, err
+	}
 	return s.dbs.Databases(ctx, instanceID)
+}
+
+func (s *DBAdminService) instanceForCaller(ctx context.Context, instanceID uint) (*model.DatabaseInstance, error) {
+	inst, err := s.dbs.ByID(instanceID)
+	if err != nil {
+		return nil, err
+	}
+	if caller, ok := rbac.CallerFrom(ctx); ok && caller.Assigned() && inst.OwnerID != 0 && inst.OwnerID != caller.UserID {
+		return nil, errs.New(errs.CodeNotFound, "error.instanceNotFound", "实例不存在")
+	}
+	return inst, nil
 }
 
 // withDriver 取驱动短连接并执行（统一超时与 Ping 预检）。
 func (s *DBAdminService) withDriver(ctx context.Context, instanceID uint, timeout time.Duration, fn func(ctx context.Context, inst *model.DatabaseInstance, drv dbdriver.Driver) error) error {
-	inst, err := s.dbs.ByID(instanceID)
+	inst, err := s.instanceForCaller(ctx, instanceID)
 	if err != nil {
 		return err
 	}
@@ -67,7 +82,7 @@ func (s *DBAdminService) withDriver(ctx context.Context, instanceID uint, timeou
 
 // Latency 实例连通延迟（毫秒；err 则返回 -1）。
 func (s *DBAdminService) Latency(ctx context.Context, instanceID uint) (int64, error) {
-	inst, err := s.dbs.ByID(instanceID)
+	inst, err := s.instanceForCaller(ctx, instanceID)
 	if err != nil {
 		return 0, err
 	}
@@ -174,6 +189,20 @@ func (s *DBAdminService) TableDDL(ctx context.Context, instanceID uint, database
 		}
 		var err error
 		out, err = meta.TableDDL(ctx, database, schema, table)
+		return err
+	})
+	return out, err
+}
+
+func (s *DBAdminService) TableDetails(ctx context.Context, instanceID uint, database, schema, table string) (dbdriver.TableDetails, error) {
+	var out dbdriver.TableDetails
+	err := s.withDriver(ctx, instanceID, dbAdminReadTimeout, func(ctx context.Context, _ *model.DatabaseInstance, drv dbdriver.Driver) error {
+		meta, ok := drv.(dbdriver.TableDetailsProvider)
+		if !ok {
+			return errs.Wrap(errs.ErrBadRequest, "该类型不支持外键与触发器查看")
+		}
+		var err error
+		out, err = meta.TableDetails(ctx, database, schema, table)
 		return err
 	})
 	return out, err

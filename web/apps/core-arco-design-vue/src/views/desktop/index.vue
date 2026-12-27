@@ -584,4 +584,13 @@ onBeforeUnmount(() => {
 .yw-provider .yw-window-body > * {
   min-height: 100%;
 }
+
+.yw-provider .yw-window-body > .yd-page-fill {
+  height: 100%;
+  min-height: 0;
+}
+
+.yw-provider .yp-page-header:not(:has(.yp-page-header-actions > *)) {
+  display: none;
+}
 </style>

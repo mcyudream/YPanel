@@ -432,11 +432,13 @@ onMounted(() => {
   load()
   loadExternals()
 })
+
+const externalRulesVisible = ref(false)
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
+  <div class="yd-page-fill">
+    <YdTablePage>
       <YdTableToolbar>
         <YdNodeSelect v-model="nodeId" button-class="w-44" @loaded="onNodesLoaded" />
         <template #actions>
@@ -445,6 +447,9 @@ onMounted(() => {
           </FaButton>
           <FaButton variant="outline" size="sm" :loading="applying" @click="doApply">
             <FaIcon name="i-lucide:zap" class="mr-1" /> {{ $t('nat.reapplyBtn') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="externalRulesVisible = true">
+            <FaIcon name="i-lucide:route" /> { $t('nat.extTitle') }
           </FaButton>
           <FaButton size="sm" @click="openCreate">
             <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('nat.createRule') }}
@@ -504,6 +509,9 @@ onMounted(() => {
           </div>
         </template>
       </YdDataTable>
+    </YdTablePage>
+
+    <FaModal v-model="externalRulesVisible" :title="$t('nat.extTitle')" :destroy-on-close="true" class="max-w-4xl!">
       <div class="text-xs text-muted-foreground mt-3">
         {{ $t('nat.footNote') }}
       </div>
@@ -583,7 +591,7 @@ onMounted(() => {
           </tbody>
         </table>
       </div>
-    </FaPageMain>
+    </FaModal>
 
     <FaModal v-model="modalVisible" :title="importMode ? $t('nat.extImport') : (editingId ? $t('nat.editRule') : $t('nat.createRule'))" :destroy-on-close="true" class="lg:w-[560px]">
       <div class="flex flex-col gap-3">

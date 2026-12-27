@@ -101,7 +101,7 @@ func (a *DBAdminAPI) Columns(c *gin.Context) {
 	respOK(c, out)
 }
 
-// TableDDL GET /plugin/db-admin/:id/ddl?db=&table=&schema=
+// TableDDL GET /plugin/db-admin/:id/ddl?db=&table=&schema=&details=true
 func (a *DBAdminAPI) TableDDL(c *gin.Context) {
 	id, err := idParam(c)
 	if err != nil {
@@ -111,6 +111,15 @@ func (a *DBAdminAPI) TableDDL(c *gin.Context) {
 	out, err := a.Admin.TableDDL(c.Request.Context(), id, c.Query("db"), c.Query("schema"), c.Query("table"))
 	if err != nil {
 		respErr(c, err)
+		return
+	}
+	if c.Query("details") == "true" {
+		details, err := a.Admin.TableDetails(c.Request.Context(), id, c.Query("db"), c.Query("schema"), c.Query("table"))
+		if err != nil {
+			respErr(c, err)
+			return
+		}
+		respOK(c, gin.H{"ddl": out, "foreignKeys": details.ForeignKeys, "triggers": details.Triggers})
 		return
 	}
 	respOK(c, gin.H{"ddl": out})
@@ -169,7 +178,7 @@ func (a *DBAdminAPI) Query(c *gin.Context) {
 	respOK(c, out)
 }
 
-// Browse POST /plugin/db-admin/:id/browse {db, schema?, table, sortCol?, sortDir?, offset?, limit?}
+// Browse POST /plugin/db-admin/:id/browse {db, schema?, table, sortCol?, sortDir?, offset?, limit?, filters?}
 func (a *DBAdminAPI) Browse(c *gin.Context) {
 	id, err := idParam(c)
 	if err != nil {
@@ -716,8 +725,8 @@ func (a *DBAdminAPI) MigratePreview(c *gin.Context) {
 // MigrateStart POST /plugin/db-admin/migrate/start {src, target, dbs}
 func (a *DBAdminAPI) MigrateStart(c *gin.Context) {
 	req, ok := bind[struct {
-		Src    uint   `json:"src" binding:"required"`
-		Target uint   `json:"target" binding:"required"`
+		Src    uint     `json:"src" binding:"required"`
+		Target uint     `json:"target" binding:"required"`
 		DBs    []string `json:"dbs" binding:"required"`
 	}](c)
 	if !ok {

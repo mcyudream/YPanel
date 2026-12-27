@@ -90,13 +90,20 @@ type SQLBrowser interface {
 
 // BrowsePageReq 表浏览分页请求。
 type BrowsePageReq struct {
-	DB      string `json:"db"`
-	Schema  string `json:"schema,omitempty"`
-	Table   string `json:"table"`
-	SortCol string `json:"sortCol,omitempty"` // 空 = 主键序
-	SortDir string `json:"sortDir,omitempty"` // asc / desc
-	Offset  int    `json:"offset"`
-	Limit   int    `json:"limit"`
+	DB      string         `json:"db"`
+	Schema  string         `json:"schema,omitempty"`
+	Table   string         `json:"table"`
+	SortCol string         `json:"sortCol,omitempty"` // 空 = 主键序
+	SortDir string         `json:"sortDir,omitempty"` // asc / desc
+	Offset  int            `json:"offset"`
+	Limit   int            `json:"limit"`
+	Filters []BrowseFilter `json:"filters,omitempty"`
+}
+
+type BrowseFilter struct {
+	Column string `json:"column"`
+	Op     string `json:"op"`
+	Value  string `json:"value,omitempty"`
 }
 
 // MetaExplorer 结构浏览能力。
@@ -181,7 +188,7 @@ type MongoIndex struct {
 	Keys       map[string]int `json:"keys"`
 	Unique     bool           `json:"unique"`
 	SizeMB     float64        `json:"sizeMb"`
-	Accesses   int64          `json:"accesses"`        // $indexStats accesses.ops（自服务启动以来）
+	Accesses   int64          `json:"accesses"`             // $indexStats accesses.ops（自服务启动以来）
 	AccessedAt string         `json:"accessedAt,omitempty"` // 最近一次使用时间
 }
 
@@ -344,7 +351,7 @@ func stripSQLComments(sql string) string {
 			if ch == '`' {
 				inBacktick = false
 			}
-		case ch == '\'' :
+		case ch == '\'':
 			inSingle = true
 			b.WriteByte(ch)
 		case ch == '"':

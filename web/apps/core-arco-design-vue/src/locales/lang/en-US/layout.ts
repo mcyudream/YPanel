@@ -1,5 +1,6 @@
 // Layout layer (topbar / tabbar / overlay components) messages
 export default {
+  workspaceShortcuts: 'Workspace shortcuts',
   app: {
     taskFailed: 'Task failed',
     taskCanceled: 'Task canceled',

@@ -258,12 +258,17 @@ onMounted(() => {
   load()
   loadStatus()
 })
+
+const managedNodesVisible = ref(false)
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
+  <div class="yd-page-fill">
+    <YdTablePage>
       <YdTableToolbar>
+        <FaButton variant="outline" size="sm" @click="managedNodesVisible = true">
+          <FaIcon name="i-lucide:network" /> { $t('hosts.managedNodes') }
+        </FaButton>
         <template #actions>
           <FaButton variant="outline" size="sm" :loading="loading" @click="load">
             <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
@@ -276,43 +281,6 @@ onMounted(() => {
           </FaButton>
         </template>
       </YdTableToolbar>
-
-      <!-- 托管节点状态 -->
-      <div class="p-3 border rounded-lg shrink-0">
-        <div class="mb-2 flex items-center justify-between">
-          <div class="text-sm font-medium">
-            {{ $t('hosts.managedNodes') }}
-          </div>
-          <FaButton variant="ghost" size="icon-sm" :loading="statusLoading" :title="$t('hosts.refreshStatus')" @click="loadStatus">
-            <FaIcon name="i-lucide:refresh-cw" class="text-sm" />
-          </FaButton>
-        </div>
-        <div v-if="!statuses.length" class="text-xs text-muted-foreground">
-          {{ $t('hosts.noManaged') }}
-        </div>
-        <div v-else class="flex flex-wrap gap-2">
-          <div
-            v-for="st in statuses"
-            :key="st.nodeId"
-            class="text-xs px-3 py-1 border rounded-full flex gap-2 items-center"
-            :title="st.message || ''"
-          >
-            <span class="font-medium">{{ nodeName(st.nodeId) }}</span>
-            <span class="px-2 py-0.5 rounded-full" :class="stateCls[st.state]">{{ tr(`hosts.state.${st.state}`, st.state) }}</span>
-            <button
-              v-if="st.state !== 'match' && st.state !== 'offline'"
-              class="text-blue-600 hover:underline"
-              :disabled="applying"
-              @click="reapply(st.nodeId)"
-            >
-              {{ $t('hosts.reapply') }}
-            </button>
-            <button class="text-red-600 hover:underline" @click="removeTarget(st)">
-              {{ $t('common.remove') }}
-            </button>
-          </div>
-        </div>
-      </div>
 
       <!-- 解析记录表 -->
       <YdDataTable
@@ -350,10 +318,49 @@ onMounted(() => {
           </div>
         </template>
       </YdDataTable>
+    </YdTablePage>
+
+    <FaModal v-model="managedNodesVisible" :title="$t('hosts.managedNodes')" :destroy-on-close="true" class="max-w-4xl!">
+      <!-- 托管节点状态 -->
+      <div class="p-3 border rounded-lg shrink-0">
+        <div class="mb-2 flex items-center justify-between">
+          <div class="text-sm font-medium">
+            {{ $t('hosts.managedNodes') }}
+          </div>
+          <FaButton variant="ghost" size="icon-sm" :loading="statusLoading" :title="$t('hosts.refreshStatus')" @click="loadStatus">
+            <FaIcon name="i-lucide:refresh-cw" class="text-sm" />
+          </FaButton>
+        </div>
+        <div v-if="!statuses.length" class="text-xs text-muted-foreground">
+          {{ $t('hosts.noManaged') }}
+        </div>
+        <div v-else class="flex flex-wrap gap-2">
+          <div
+            v-for="st in statuses"
+            :key="st.nodeId"
+            class="text-xs px-3 py-1 border rounded-full flex gap-2 items-center"
+            :title="st.message || ''"
+          >
+            <span class="font-medium">{{ nodeName(st.nodeId) }}</span>
+            <span class="px-2 py-0.5 rounded-full" :class="stateCls[st.state]">{{ tr(`hosts.state.${st.state}`, st.state) }}</span>
+            <button
+              v-if="st.state !== 'match' && st.state !== 'offline'"
+              class="text-blue-600 hover:underline"
+              :disabled="applying"
+              @click="reapply(st.nodeId)"
+            >
+              {{ $t('hosts.reapply') }}
+            </button>
+            <button class="text-red-600 hover:underline" @click="removeTarget(st)">
+              {{ $t('common.remove') }}
+            </button>
+          </div>
+        </div>
+      </div>
       <div class="text-xs text-muted-foreground mt-3 shrink-0">
         {{ $t('hosts.footNote') }}
       </div>
-    </FaPageMain>
+    </FaModal>
 
     <!-- 记录编辑弹窗 -->
     <FaModal v-model="recordModal" :title="editingId ? $t('hosts.editRecord') : $t('hosts.createRecord')" :destroy-on-close="true" class="lg:w-[560px]">

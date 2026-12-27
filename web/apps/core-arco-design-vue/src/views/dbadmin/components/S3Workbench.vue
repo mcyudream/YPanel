@@ -2,12 +2,13 @@
 import dbApi from '@/api/modules/database'
 import apiDBA from '@/api/modules/dbadmin'
 import { i18n } from '@/locales'
+import { useDbConfirmation } from '../composables/useDbConfirmation'
 
 const props = defineProps<{ instanceId: number, db: string }>()
 const emit = defineEmits<{ bucketChange: [name: string] }>()
 const { auth } = useAppAuth()
 const toast = useFaToast()
-const modal = useFaModal()
+const confirm = useDbConfirmation()
 const prefix = ref('')
 const objects = ref<{ key: string, size: number, lastModified?: string, isDir: boolean }[]>([])
 const loading = ref(false)
@@ -95,10 +96,7 @@ async function downloadObject(key: string) {
 
 async function deleteObject(key: string) {
   const bucket = props.db
-  const ok = await modal.confirm({
-    title: i18n.global.t('dbadmin.s3.deleteObject'),
-    content: i18n.global.t('dbadmin.s3.deleteObjectConfirm', { bucket, key }),
-  })
+  const ok = await confirm({ danger: true, title: i18n.global.t('dbadmin.s3.deleteObject'), content: i18n.global.t('dbadmin.s3.deleteObjectConfirm', { bucket, key }) })
   if (!ok) {
     return
   }
@@ -164,10 +162,7 @@ async function createBucket() {
 
 async function deleteBucket() {
   const name = props.db
-  const ok = await modal.confirm({
-    title: i18n.global.t('dbadmin.s3.deleteBucket'),
-    content: i18n.global.t('dbadmin.s3.deleteBucketConfirm', { name }),
-  })
+  const ok = await confirm({ danger: true, title: i18n.global.t('dbadmin.s3.deleteBucket'), content: i18n.global.t('dbadmin.s3.deleteBucketConfirm', { name }) })
   if (!ok) {
     return
   }
@@ -183,26 +178,28 @@ async function deleteBucket() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 size-full min-h-0 min-w-0">
-    <div class="flex flex-wrap gap-2 items-center">
-      <FaButton v-if="auth('db:write')" variant="outline" size="sm" @click="newBucket = ''; createBucketOpen = true">
-        <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.s3.createBucket') }}
-      </FaButton>
-      <FaButton v-if="db && auth('db:write')" variant="ghost" size="sm" class="text-destructive!" @click="deleteBucket">
-        {{ $t('dbadmin.s3.deleteBucket') }}
-      </FaButton>
-      <div v-if="db" class="ml-auto flex flex-wrap gap-2 items-center">
-        <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" :aria-label="$t('common.refresh')" :loading="loading" @click="loadObjects()">
-          <FaIcon v-if="!loading" name="i-lucide:refresh-cw" />
+  <div class="flex flex-1 flex-col min-h-0 min-w-0 overflow-auto">
+    <YdTableToolbar>
+      <template #actions>
+        <FaButton v-if="auth('db:write')" variant="outline" size="sm" @click="newBucket = ''; createBucketOpen = true">
+          <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.s3.createBucket') }}
         </FaButton>
-        <input ref="fileInput" type="file" class="hidden" @change="onFileChosen">
-        <FaButton size="sm" :loading="uploading" @click="fileInput?.click()">
-          <FaIcon name="i-lucide:upload" /> {{ $t('dbadmin.s3.uploadObject') }}
+        <FaButton v-if="db && auth('db:write')" variant="ghost" size="sm" class="text-destructive!" @click="deleteBucket">
+          {{ $t('dbadmin.s3.deleteBucket') }}
         </FaButton>
-      </div>
-    </div>
+        <div v-if="db" class="ml-auto flex flex-wrap gap-2 items-center">
+          <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" :aria-label="$t('common.refresh')" :loading="loading" @click="loadObjects()">
+            <FaIcon v-if="!loading" name="i-lucide:refresh-cw" />
+          </FaButton>
+          <input ref="fileInput" type="file" class="hidden" @change="onFileChosen">
+          <FaButton size="sm" :loading="uploading" @click="fileInput?.click()">
+            <FaIcon name="i-lucide:upload" /> {{ $t('dbadmin.s3.uploadObject') }}
+          </FaButton>
+        </div>
+      </template>
+    </YdTableToolbar>
 
-    <nav v-if="db" class="text-xs text-muted-foreground flex flex-wrap gap-1 min-w-0 items-center" :aria-label="$t('dbadmin.s3.objectPath')">
+    <nav v-if="db" class="text-xs text-muted-foreground px-2 border-b flex shrink-0 flex-wrap gap-1 min-w-0 items-center" :aria-label="$t('dbadmin.s3.objectPath')">
       <template v-for="(crumb, i) in crumbs" :key="crumb.prefix">
         <FaIcon v-if="i" name="i-lucide:chevron-right" class="shrink-0 size-3" />
         <FaButton variant="ghost" size="sm" class="text-xs px-2 max-w-full" :aria-current="i === crumbs.length - 1 ? 'location' : undefined" :title="crumb.name" @click="prefix = crumb.prefix">
@@ -211,12 +208,12 @@ async function deleteBucket() {
       </template>
     </nav>
 
-    <div class="border rounded-lg flex-1 min-h-0 overflow-auto" :aria-busy="loading">
+    <YdTableFrame class="min-h-20" :aria-busy="loading">
       <p v-if="!objects.length" class="text-sm text-muted-foreground p-6 text-center" role="status">
         {{ $t(!db ? 'dbadmin.s3.selectBucket' : loading ? 'common.loading' : loadFailed ? 'dbadmin.s3.loadFailed' : 'dbadmin.s3.empty') }}
       </p>
       <table v-else class="text-sm w-full">
-        <thead class="text-xs text-muted-foreground text-left bg-muted top-0 sticky">
+        <thead class="text-xs text-left">
           <tr>
             <th class="px-3 py-2">
               {{ $t('common.name') }}
@@ -259,15 +256,15 @@ async function deleteBucket() {
           </tr>
         </tbody>
       </table>
-    </div>
-    <div v-if="objects.length && (hasMore || loadFailed)" class="flex flex-wrap gap-2 items-center justify-between">
-      <p v-if="loadFailed" class="text-xs text-destructive" role="alert">
-        {{ $t('dbadmin.s3.loadFailed') }}
-      </p>
-      <FaButton v-if="hasMore" class="ml-auto" size="sm" variant="outline" :loading="loading" @click="loadObjects(true)">
-        {{ $t('dbadmin.s3.loadMore') }}
-      </FaButton>
-    </div>
+      <template v-if="objects.length && (hasMore || loadFailed)" #footer>
+        <p v-if="loadFailed" class="text-xs text-destructive" role="alert">
+          {{ $t('dbadmin.s3.loadFailed') }}
+        </p>
+        <FaButton v-if="hasMore" class="ml-auto" size="sm" variant="outline" :loading="loading" @click="loadObjects(true)">
+          {{ $t('dbadmin.s3.loadMore') }}
+        </FaButton>
+      </template>
+    </YdTableFrame>
 
     <FaModal v-model="createBucketOpen" :title="$t('dbadmin.s3.createBucket')" class="max-w-lg!">
       <label class="text-sm flex flex-col gap-2">

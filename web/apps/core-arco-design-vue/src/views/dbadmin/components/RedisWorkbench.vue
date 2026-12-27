@@ -2,6 +2,7 @@
 import type { RedisKeyDetail, RedisKeyItem } from '@/api/modules/dbadmin'
 import apiDBA from '@/api/modules/dbadmin'
 import { i18n } from '@/locales'
+import { useDbConfirmation } from '../composables/useDbConfirmation'
 
 // Redis 工作台：SCAN key 浏览（模式过滤+游标续页）→ 类型化详情（查看=结构化表格，编辑=行编辑）+ 命令控制台。
 const props = defineProps<{
@@ -10,7 +11,7 @@ const props = defineProps<{
 }>()
 
 const toast = useFaToast()
-const modal = useFaModal()
+const confirm = useDbConfirmation()
 
 // ---- key 浏览 ----
 const pattern = ref('*')
@@ -165,10 +166,7 @@ async function saveKey() {
       .filter(r => r.v.trim() !== '')
       .map(r => ({ member: r.v.trim(), score: Number(r.s) || 0 }))
   }
-  const ok = await modal.confirm({
-    title: i18n.global.t('dbadmin.redis.writeTitle'),
-    content: i18n.global.t('dbadmin.redis.writeConfirm', { db: props.db, name: d.name }),
-  })
+  const ok = await confirm({ danger: true, title: i18n.global.t('dbadmin.redis.writeTitle'), content: i18n.global.t('dbadmin.redis.writeConfirm', { db: props.db, name: d.name }) })
   if (!ok) {
     return
   }
@@ -190,7 +188,7 @@ async function delKey() {
   if (!d) {
     return
   }
-  const ok = await modal.confirm({ title: i18n.global.t('dbadmin.redis.deleteTitle'), content: i18n.global.t('dbadmin.redis.deleteConfirm', { db: props.db, name: d.name }) })
+  const ok = await confirm({ danger: true, title: i18n.global.t('dbadmin.redis.deleteTitle'), content: i18n.global.t('dbadmin.redis.deleteConfirm', { db: props.db, name: d.name }) })
   if (!ok) {
     return
   }
@@ -274,27 +272,26 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="redis-workbench flex flex-col gap-2 size-full min-h-0 min-w-0">
-    <div class="flex shrink-0 justify-end">
-      <FaButton size="sm" variant="outline" :aria-expanded="consoleOpen" @click="consoleOpen = !consoleOpen">
-        <FaIcon name="i-lucide:terminal" /> {{ $t('dbadmin.redis.consoleToggle') }}
+  <div class="redis-workbench flex flex-1 flex-col min-h-0 min-w-0 overflow-auto">
+    <YdTableToolbar>
+      <FaInput
+        v-model="pattern"
+        class="flex-1 min-w-0" input-class="font-mono text-xs"
+        :placeholder="$t('dbadmin.redis.patternPlaceholder')"
+        @keydown.enter="scan(true)"
+      />
+      <FaButton size="sm" :loading="scanning" @click="scan(true)">
+        {{ $t('dbadmin.redis.scan') }}
       </FaButton>
-    </div>
-    <div class="redis-main flex-1 gap-3 grid min-w-0">
-      <!-- key 列表（窄屏堆叠为顶部限高面板） -->
-      <div class="flex flex-col gap-2 min-h-0 min-w-0">
-        <div class="flex gap-1 items-center">
-          <FaInput
-            v-model="pattern"
-            class="flex-1 min-w-0" input-class="font-mono text-xs"
-            :placeholder="$t('dbadmin.redis.patternPlaceholder')"
-            @keydown.enter="scan(true)"
-          />
-          <FaButton size="sm" :loading="scanning" @click="scan(true)">
-            {{ $t('dbadmin.redis.scan') }}
-          </FaButton>
-        </div>
-        <div class="border rounded-md flex-1 min-h-0 overflow-auto">
+      <template #actions>
+        <FaButton size="sm" variant="outline" :aria-expanded="consoleOpen" @click="consoleOpen = !consoleOpen">
+          <FaIcon name="i-lucide:terminal" /> {{ $t('dbadmin.redis.consoleToggle') }}
+        </FaButton>
+      </template>
+    </YdTableToolbar>
+    <div class="redis-main flex-1 grid min-h-0 min-w-0">
+      <div class="bg-muted/20 flex flex-col min-h-0 min-w-0">
+        <div class="p-2 flex-1 min-h-0 overflow-auto">
           <FaButton
             v-for="k in keys"
             :key="k.name"
@@ -312,7 +309,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <FaButton
-          v-if="cursor !== '0'" variant="outline" size="sm"
+          v-if="cursor !== '0'" variant="outline" size="sm" class="m-2 shrink-0"
           :disabled="scanning"
           @click="scan(false)"
         >
@@ -321,7 +318,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 详情：查看（结构化）/ 编辑（行编辑） -->
-      <div class="border rounded-lg flex flex-col min-h-0 min-w-0">
+      <div class="border-s flex flex-col min-h-0 min-w-0">
         <div class="text-xs px-3 py-2 border-b flex flex-wrap gap-2 items-center">
           <template v-if="detail">
             <span class="text-sm font-medium font-mono min-w-0 break-all">{{ detail.name }}</span>
@@ -533,7 +530,8 @@ onBeforeUnmount(() => {
 }
 
 .redis-main {
-  grid-template-rows: 9rem minmax(12rem, 1fr);
+  flex: 1 0 12rem;
+  grid-template-rows: minmax(0, 35%) minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -541,7 +539,6 @@ onBeforeUnmount(() => {
   .redis-main {
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(10rem, 28%) minmax(0, 1fr);
-    min-block-size: 14rem;
   }
 }
 </style>

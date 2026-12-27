@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { WindowInstance } from '@yudream/yudream-webos-core'
-import type { TreeSelection } from './components/InstanceTree.vue'
+import type { TreeSelection } from './composables/useDbResourceTree'
 import type { DbAdminInstance, DbAuditItem } from '@/api/modules/dbadmin'
+import { useElementSize } from '@vueuse/core'
+import { onBeforeRouteLeave } from 'vue-router'
 import apiDBA from '@/api/modules/dbadmin'
 import { i18n, tr } from '@/locales'
 import { useYwEmbed } from '@/views/desktop/embed'
@@ -11,6 +13,9 @@ import Neo4jWorkbench from './components/Neo4jWorkbench.vue'
 import RedisWorkbench from './components/RedisWorkbench.vue'
 import S3Workbench from './components/S3Workbench.vue'
 import SqlWorkbench from './components/SqlWorkbench.vue'
+import { provideDbConfirmation } from './composables/useDbConfirmation'
+import { DB_ENGINE, instanceSelection, isDatabaseLeaf, sameResource } from './composables/useDbResourceTree'
+import { useRecentDbResources } from './composables/useRecentDbResources'
 
 defineOptions({
   name: 'DbAdminIndex',
@@ -22,27 +27,23 @@ const router = useRouter()
 const embed = useYwEmbed()
 const { auth } = useAppAuth()
 const modalLayer = useTemplateRef<HTMLElement>('modalLayer')
+const { confirmation, settle } = provideDbConfirmation()
 
 provide('fa:modal-container', computed(() => modalLayer.value ?? undefined))
-
-const TYPE_LABEL: Record<DbAdminInstance['type'], string> = {
-  mysql: 'MySQL',
-  postgres: 'PostgreSQL',
-  redis: 'Redis',
-  mongo: 'MongoDB',
-  neo4j: 'Neo4j',
-  s3: 'S3',
-}
 
 const instances = ref<DbAdminInstance[]>([])
 const loading = ref(false)
 const loadFailed = ref(false)
+const refreshing = ref(false)
 const explorerOpen = ref(true)
+const explorerId = `db-explorer-${useId()}`
+const explorerToggleId = `${explorerId}-toggle`
+const layoutRoot = useTemplateRef<HTMLElement>('layoutRoot')
+const { width: workspaceWidth } = useElementSize(layoutRoot)
+const sqlWorkbench = useTemplateRef<InstanceType<typeof SqlWorkbench>>('sqlWorkbench')
+let choosingResource = false
 const instanceTree = useTemplateRef<InstanceType<typeof InstanceTree>>('instanceTree')
-
-function instanceSelection(instance?: DbAdminInstance): TreeSelection {
-  return { instanceId: instance?.id ?? 0, type: instance?.type ?? '', db: '', schema: '', table: '', kind: '', rows: 0 }
-}
+const { recent, record, clear } = useRecentDbResources()
 
 const sel = ref(instanceSelection())
 const requestedId = computed(() => {
@@ -53,6 +54,7 @@ const requestedId = computed(() => {
 const activeInst = computed(() => instances.value.find(i => i.id === sel.value.instanceId))
 const isSql = computed(() => activeInst.value?.type === 'mysql' || activeInst.value?.type === 'postgres')
 const requiresDatabase = computed(() => activeInst.value?.type === 'redis' || activeInst.value?.type === 'mongo')
+const workbenchReady = computed(() => activeInst.value?.running && (!requiresDatabase.value || !!sel.value.db))
 const latency = ref<number>()
 let pingRequest = 0
 
@@ -106,18 +108,33 @@ async function checkConnection() {
   }
 }
 
-watch([() => activeInst.value?.id, () => activeInst.value?.running], checkConnection)
+watch([() => activeInst.value?.id, () => activeInst.value?.running, () => activeInst.value?.host, () => activeInst.value?.port], checkConnection)
 
 async function refreshResources() {
-  const current = activeInst.value
-  if (await loadInstances() && current && current.id === activeInst.value?.id && current.running === activeInst.value.running) {
-    await Promise.all([checkConnection(), instanceTree.value?.refreshDatabases(), instanceTree.value?.refreshBranch()])
+  if (refreshing.value || loading.value) {
+    return
+  }
+  refreshing.value = true
+  try {
+    const current = activeInst.value
+    if (await loadInstances()) {
+      await nextTick()
+      const runPing = current?.id === activeInst.value?.id && current?.running === activeInst.value?.running
+        && current?.host === activeInst.value?.host && current?.port === activeInst.value?.port
+      await Promise.all([instanceTree.value?.refresh(), runPing ? checkConnection() : undefined])
+    }
+  }
+  finally {
+    refreshing.value = false
   }
 }
 
-function openInstances() {
+async function openInstances() {
   const instance = activeInst.value?.id
   if (embed) {
+    if (sqlWorkbench.value && !await sqlWorkbench.value.prepareToLeave()) {
+      return
+    }
     embed.openApp('database', { launchOptions: { instance } })
   }
   else {
@@ -125,15 +142,54 @@ function openInstances() {
   }
 }
 
+if (!embed) {
+  onBeforeRouteLeave(async () => await sqlWorkbench.value?.prepareToLeave() ?? true)
+}
+
+async function selectResource(next: TreeSelection, automatic = false) {
+  if (choosingResource || !instances.value.some(instance => instance.id === next.instanceId && instance.type === next.type)) {
+    return
+  }
+  choosingResource = true
+  try {
+    if (!sameResource(next, sel.value) && sqlWorkbench.value && !await sqlWorkbench.value.prepareToLeave()) {
+      return
+    }
+    if (!instances.value.some(instance => instance.id === next.instanceId && instance.type === next.type)) {
+      return
+    }
+    sel.value = next
+    if (!automatic) {
+      record(next)
+      instanceTree.value?.reveal(next)
+      if (workspaceWidth.value < 704 && (next.table || (next.db && isDatabaseLeaf(next.type)))) {
+        const restoreFocus = document.getElementById(explorerId)?.contains(document.activeElement)
+        explorerOpen.value = false
+        if (restoreFocus) {
+          await nextTick()
+          document.getElementById(explorerToggleId)?.focus()
+        }
+      }
+    }
+  }
+  finally {
+    choosingResource = false
+  }
+}
+
 function selectBucket(bucket: string) {
   if (activeInst.value) {
     sel.value = { ...instanceSelection(activeInst.value), db: bucket }
+    record(sel.value)
     instanceTree.value?.refreshDatabases()
   }
 }
 
 function selectCollection(name: string) {
   sel.value = { ...sel.value, table: name, kind: name ? 'collection' : '', rows: 0 }
+  if (name) {
+    record(sel.value)
+  }
   instanceTree.value?.refreshBranch()
 }
 
@@ -220,110 +276,97 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="dbadmin-page" :class="{ 'dbadmin-embedded': embed }">
-    <FaPageHeader class="shrink-0">
-      <template #title>
-        <div class="flex gap-2 items-center">
-          <YdMorphIcon name="database" :size="24" />
-          <span>{{ $t('dbadmin.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        {{ $t('dbadmin.description') }}
-      </template>
-      <div class="flex flex-wrap gap-2 items-center">
-        <FaButton v-if="auth('db:read')" variant="outline" size="sm" @click="openInstances">
-          <FaIcon name="i-lucide:arrow-left" /> {{ $t('database.title') }}
+  <div class="dbadmin-page yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <FaButton
+          :id="explorerToggleId" variant="outline" size="icon-sm"
+          :title="$t('dbadmin.tree.title')" :aria-label="$t('dbadmin.tree.title')"
+          :aria-expanded="explorerOpen" :aria-controls="explorerId" @click="explorerOpen = !explorerOpen"
+        >
+          <FaIcon name="i-lucide:panel-left" />
         </FaButton>
-        <FaButton v-if="auth('*')" variant="outline" size="sm" @click="openAudits">
-          <FaIcon name="i-lucide:scroll-text" /> {{ $t('dbadmin.audit.title') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain class="flex-1 min-h-0 min-w-0 border-0! bg-transparent!" main-class="h-auto! min-h-0 flex flex-1 p-0! max-md:px-3! max-md:pb-3!">
-      <div class="dbadmin-layout flex-1 gap-3 grid min-h-0 min-w-0">
-        <aside class="dbadmin-explorer p-3 border rounded-xl bg-card flex flex-col min-h-0 min-w-0 overflow-hidden">
-          <div class="mb-2 flex gap-2 items-center justify-between">
-            <h2 class="text-sm font-semibold flex gap-2 items-center">
-              <FaIcon name="i-lucide:folder-tree" class="text-muted-foreground size-4" /> {{ $t('dbadmin.tree.title') }}
-            </h2>
-            <div class="flex gap-1 items-center">
-              <FaButton variant="ghost" size="icon-sm" :title="$t('common.refresh')" :aria-label="$t('common.refresh')" :loading="loading" @click="refreshResources">
-                <FaIcon v-if="!loading" name="i-lucide:refresh-cw" />
-              </FaButton>
-              <FaButton variant="ghost" size="icon-sm" class="dbadmin-explorer-toggle" :aria-label="$t('dbadmin.tree.title')" :aria-expanded="explorerOpen" @click="explorerOpen = !explorerOpen">
-                <FaIcon :name="explorerOpen ? 'i-lucide:chevron-up' : 'i-lucide:chevron-down'" />
-              </FaButton>
+        <div v-if="activeInst" class="flex flex-wrap gap-x-3 gap-y-1 min-w-0 items-center">
+          <div class="min-w-0">
+            <div class="flex gap-2 min-w-0 items-center">
+              <h2 class="text-sm font-semibold min-w-0 truncate" :title="activeInst.name">
+                {{ activeInst.name }}
+              </h2>
+              <span class="text-xs px-2 py-0.5 rounded-md bg-background shrink-0 ring-1 ring-border">{{ DB_ENGINE[activeInst.type].label }}</span>
+            </div>
+            <div v-if="sel.db" class="text-xs text-muted-foreground font-mono flex flex-wrap gap-x-1.5 gap-y-1 break-all items-center">
+              <span>{{ sel.db }}</span>
+              <template v-if="sel.schema">
+                <span>/</span><span>{{ sel.schema }}</span>
+              </template>
+              <template v-if="sel.table">
+                <span>/</span><span class="text-foreground">{{ sel.table }}</span>
+              </template>
+              <span v-if="sel.rows" class="font-sans">{{ sel.kind === 'collection' ? $t('dbadmin.docsCount', { n: sel.rows }) : $t('dbadmin.rowsCount', { n: sel.rows }) }}</span>
             </div>
           </div>
+          <span v-if="!explorerOpen" class="text-xs text-muted-foreground inline-flex gap-1.5 items-center" role="status">
+            <span class="rounded-full size-1.5" :class="!activeInst.running || latency === undefined ? 'bg-muted-foreground/50' : latency < 0 ? 'bg-destructive' : 'bg-emerald-500'" />
+            {{ !activeInst.running ? $t('database.stopped') : latency === undefined ? $t('dbadmin.checkingConnection') : latency < 0 ? $t('dbadmin.connectionUnavailable') : $t('dbadmin.connected', { ms: latency }) }}
+          </span>
+        </div>
+        <template #actions>
+          <FaButton v-if="!explorerOpen" variant="ghost" size="icon-sm" :title="$t('common.refresh')" :aria-label="$t('dbadmin.tree.refresh')" :loading="loading || refreshing" @click="refreshResources">
+            <FaIcon v-if="!loading && !refreshing" name="i-lucide:refresh-cw" />
+          </FaButton>
+          <FaButton v-if="auth('db:read')" variant="outline" size="sm" @click="openInstances">
+            <FaIcon name="i-lucide:arrow-left" /> {{ $t('database.title') }}
+          </FaButton>
+          <FaButton v-if="auth('*')" variant="outline" size="sm" @click="openAudits">
+            <FaIcon name="i-lucide:scroll-text" /> {{ $t('dbadmin.audit.title') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+
+      <div ref="layoutRoot" class="dbadmin-layout flex-1 grid min-h-0 min-w-0" :class="{ 'dbadmin-with-explorer': explorerOpen }">
+        <aside v-show="explorerOpen" class="dbadmin-explorer flex flex-col min-h-0 min-w-0 overflow-hidden" :aria-label="$t('dbadmin.tree.title')">
           <InstanceTree
-            ref="instanceTree" :class="{ 'dbadmin-explorer-collapsed': !explorerOpen }"
-            :instances="instances" :selection="sel" :loading="loading" :load-failed="loadFailed"
-            @select="sel = $event"
+            :id="explorerId" ref="instanceTree"
+            :instances="instances" :selection="sel" :recent="recent" :loading="loading" :load-failed="loadFailed"
+            :latency="latency" :open="explorerOpen" :refreshing="refreshing"
+            @select="selectResource" @refresh="refreshResources" @clear-recent="clear"
           />
         </aside>
-
-        <section class="border rounded-xl bg-card flex flex-col min-h-0 min-w-0 overflow-hidden" :aria-label="$t('dbadmin.title')">
-          <div v-if="activeInst" class="px-4 py-3 border-b bg-muted/25 flex shrink-0 flex-wrap gap-2 items-center justify-between">
-            <div class="min-w-0">
-              <div class="flex gap-2 min-w-0 items-center">
-                <h2 class="text-sm font-semibold min-w-0 truncate" :title="activeInst.name">
-                  {{ activeInst.name }}
-                </h2>
-                <span class="text-xs px-2 py-0.5 rounded-md bg-background shrink-0 ring-1 ring-border">{{ TYPE_LABEL[activeInst.type] }}</span>
-              </div>
-              <div v-if="sel.db" class="text-xs text-muted-foreground font-mono mt-1 flex flex-wrap gap-x-1.5 gap-y-1 break-all items-center">
-                <span>{{ sel.db }}</span>
-                <template v-if="sel.schema">
-                  <span>/</span><span>{{ sel.schema }}</span>
-                </template>
-                <template v-if="sel.table">
-                  <span>/</span><span class="text-foreground">{{ sel.table }}</span>
-                </template>
-                <span v-if="sel.rows" class="font-sans">{{ sel.kind === 'collection' ? $t('dbadmin.docsCount', { n: sel.rows }) : $t('dbadmin.rowsCount', { n: sel.rows }) }}</span>
-              </div>
-            </div>
-            <span class="text-xs text-muted-foreground px-2 py-1 border rounded-full bg-background inline-flex shrink-0 gap-1.5 items-center" role="status">
-              <span class="rounded-full size-1.5" :class="!activeInst.running || latency === undefined ? 'bg-muted-foreground/50' : latency < 0 ? 'bg-destructive' : 'bg-emerald-500'" />
-              {{ !activeInst.running ? $t('database.stopped') : latency === undefined ? $t('dbadmin.checkingConnection') : latency < 0 ? $t('dbadmin.connectionUnavailable') : $t('dbadmin.connected', { ms: latency }) }}
-            </span>
-          </div>
-
-          <div v-if="!activeInst || !activeInst.running || (requiresDatabase && !sel.db)" class="text-sm text-muted-foreground p-6 text-center flex-1 gap-2 grid content-center justify-items-center" role="status">
+        <section class="flex flex-col min-h-0 min-w-0 overflow-hidden" :aria-label="$t('dbadmin.title')">
+          <div v-if="!workbenchReady" class="text-sm text-muted-foreground p-6 text-center flex-1 gap-2 grid content-center justify-items-center" role="status">
             <FaIcon :name="loading ? 'i-line-md:loading-twotone-loop' : 'i-lucide:database'" class="size-6" />
             <span v-if="loading">{{ $t('common.loading') }}</span>
             <span v-else-if="loadFailed">{{ $t('dbadmin.tree.loadFailed') }}</span>
             <span v-else-if="!activeInst">{{ $t(requestedId ? 'dbadmin.instanceUnavailable' : 'dbadmin.selectInstanceHint') }}</span>
             <span v-else>{{ $t(activeInst.running ? 'dbadmin.selectDatabaseHint' : 'dbadmin.tree.notRunning') }}</span>
           </div>
-          <div v-else class="p-3 flex-1 min-h-0 min-w-0 overflow-auto">
-            <div class="dbadmin-engine size-full min-w-0">
+          <div v-show="workbenchReady" class="dbadmin-engine flex flex-1 flex-col min-h-0 min-w-0">
+            <KeepAlive include="SqlWorkbench" :max="8">
               <SqlWorkbench
-                v-if="isSql"
+                v-if="workbenchReady && isSql" ref="sqlWorkbench"
                 :key="`${sel.instanceId}:${sel.db}`"
-                :tables="instanceTree?.tables ?? []"
+                :tables="instanceTree?.tables ?? []" :kind="sel.kind"
                 :instance-id="sel.instanceId" :db="sel.db" :schema="sel.schema" :table="sel.table"
               />
               <RedisWorkbench
-                v-else-if="activeInst.type === 'redis'"
+                v-else-if="workbenchReady && activeInst?.type === 'redis'"
                 :key="`${sel.instanceId}:${sel.db}`" :instance-id="sel.instanceId" :db="sel.db"
               />
               <MongoWorkbench
-                v-else-if="activeInst.type === 'mongo'"
+                v-else-if="workbenchReady && activeInst?.type === 'mongo'"
                 :key="JSON.stringify([sel.instanceId, sel.db, sel.table])" :instance-id="sel.instanceId" :db="sel.db" :collection="sel.table"
                 @collections-change="selectCollection"
               />
               <Neo4jWorkbench
-                v-else-if="activeInst.type === 'neo4j'"
+                v-else-if="workbenchReady && activeInst?.type === 'neo4j'"
                 :key="`${sel.instanceId}:${sel.db}`" :instance-id="sel.instanceId" :db="sel.db || 'neo4j'"
               />
               <S3Workbench
-                v-else-if="activeInst.type === 's3'"
+                v-else-if="workbenchReady && activeInst?.type === 's3'"
                 :key="sel.instanceId" :instance-id="sel.instanceId" :db="sel.db"
                 @bucket-change="selectBucket"
               />
-            </div>
+            </KeepAlive>
           </div>
         </section>
       </div>
@@ -362,23 +405,29 @@ onBeforeUnmount(() => {
           </div>
         </template>
       </FaModal>
-    </FaPageMain>
+    </YdTablePage>
+    <FaModal
+      :model-value="!!confirmation" :title="confirmation?.title" :destroy-on-close="true"
+      :close-on-click-overlay="false" class="max-w-md!" @update:model-value="!$event && settle(false)"
+    >
+      {{ confirmation?.content }}
+      <template #footer>
+        <FaButton variant="outline" @click="settle(false)">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :variant="confirmation?.danger ? 'destructive' : 'default'" @click="settle(true)">
+          {{ $t('common.confirm') }}
+        </FaButton>
+      </template>
+    </FaModal>
     <div v-if="embed" ref="modalLayer" class="dbadmin-modal-layer" />
   </div>
 </template>
 
 <style scoped>
 .dbadmin-page {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-  block-size: max(35rem, calc(100dvh - var(--g-slots-layout-top-height, 0px) - var(--g-header-actual-height, 0px) - var(--g-topbar-actual-height, 0px) - var(--g-slots-layout-bottom-height, 0px) - var(--g-main-container-padding-top, 0px)));
-  container-type: inline-size;
-}
-
-.dbadmin-embedded {
   position: relative;
-  block-size: 100%;
+  container-type: inline-size;
 }
 
 .dbadmin-modal-layer {
@@ -403,38 +452,28 @@ onBeforeUnmount(() => {
 }
 
 .dbadmin-layout {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 
+.dbadmin-with-explorer {
+  grid-template-rows: minmax(0, 46%) minmax(0, 1fr);
+}
+
 .dbadmin-explorer {
-  max-block-size: min(14rem, 36dvh);
-}
-
-.dbadmin-explorer-collapsed {
-  display: none;
-}
-
-.dbadmin-engine {
-  min-block-size: 22rem;
+  background-color: oklch(var(--muted) / 28%);
+  border-bottom: 1px solid oklch(var(--border));
 }
 
 @container (min-width: 44rem) {
-  .dbadmin-layout {
+  .dbadmin-with-explorer {
     grid-template-rows: minmax(0, 1fr);
-    grid-template-columns: minmax(12rem, 23%) minmax(0, 1fr);
+    grid-template-columns: clamp(15rem, 26%, 21rem) minmax(0, 1fr);
   }
 
   .dbadmin-explorer {
-    max-block-size: none;
-  }
-
-  .dbadmin-explorer-toggle {
-    display: none;
-  }
-
-  .dbadmin-explorer-collapsed {
-    display: flex;
+    border-inline-end: 1px solid oklch(var(--border));
+    border-bottom: 0;
   }
 }
 </style>

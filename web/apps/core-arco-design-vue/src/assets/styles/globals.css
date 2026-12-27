@@ -74,6 +74,27 @@ body {
   height: 100%;
 }
 
+/* 经典页面和桌面窗口共享同一条高度链，滚动留给各工作区的内容区。 */
+.yd-page-fill {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.yd-workspace-shortcuts {
+  display: none;
+}
+
+#app:has(.route-view-shell > .yd-page-fill) .yd-workspace-shortcuts {
+  display: inline-flex;
+}
+
+#app:has(.route-view-shell > .yd-page-fill):has(.yd-workspace-shortcuts) :is(.yd-dock-tab, .yd-ai-float-trigger) {
+  display: none;
+}
+
 /* 管理页表格的共同视觉节奏，数据表和页面内只读表格共用。 */
 .yp-page-main-content table {
   border-spacing: 0;

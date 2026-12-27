@@ -438,8 +438,8 @@ async function runScript(s: ScriptItem) {
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
+  <div class="yd-page-fill">
+    <YdTablePage>
       <YdTableToolbar>
         <template #actions>
           <FaButton variant="outline" size="sm" @click="openScripts()">
@@ -524,7 +524,7 @@ async function runScript(s: ScriptItem) {
           </div>
         </template>
       </YdDataTable>
-    </FaPageMain>
+    </YdTablePage>
 
     <!-- 创建/编辑 -->
     <FaModal v-model="editorVisible" :title="isCreate ? $t('cron.createTitle') : $t('cron.editTitle', { name: form.name })" :destroy-on-close="true">

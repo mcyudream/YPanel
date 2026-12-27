@@ -8,6 +8,13 @@
 - **来源**：2026-11-22，AI 聊天 UUID 兼容修复；pnpm 启动失败后，直接执行项目工具完成类型、ESLint/Stylelint 与生产构建验证。
 - **复测**：2026-12-22，GPU / HTTP-01 前端验证同样复现；复用已安装工具完成新增行的 ESLint 核对、全应用类型检查与隔离产物构建。
 
+### 前端单独做类型检查时使用应用级配置
+
+- **现象**　从 `web/` 根目录直接运行 `vue-tsc -b`，出现大量别名解析错误，源码旁还新增了同名 JavaScript 文件。
+- **根因**　根目录的 TypeScript 配置与 Arco 应用的配置不同。根构建扩大了检查范围，并对源码生成 JavaScript。
+- **规避/解决**　在 `web/apps/core-arco-design-vue/` 中分别为 `tsconfig.app.json` 和 `tsconfig.node.json` 运行 `vue-tsc --noEmit -p`。清理失败检查的输出时按检查前后的文件差异核对。
+- **来源**　2026-12-27，数据库管理台资源导航改造。
+
 ### 新版 pnpm 自动切换项目版本时，卡住可能发生在安装依赖之前
 
 - **现象**：宿主 pnpm 与 packageManager 声明版本不同，执行安装后长时间没有项目依赖进度；旧版的 manage-package-manager-versions 参数也不被识别。

@@ -1,63 +1,73 @@
 <script setup lang="ts">
-import type { DbColumnInfo, DbPagedResult, DbQueryResult, DbTableInfo } from '@/api/modules/dbadmin'
+import type { DbBrowseFilter, DbColumnInfo, DbPagedResult, DbTableInfo } from '@/api/modules/dbadmin'
 import apiDBA from '@/api/modules/dbadmin'
 import { i18n } from '@/locales'
-import { useQueryHistory } from '../composables/useQueryHistory'
+import { useSqlQueries } from '../composables/useSqlQueries'
 import DataGrid from './DataGrid.vue'
 import SqlEditor from './SqlEditor.vue'
+import SqlFilters from './SqlFilters.vue'
 import TableMeta from './TableMeta.vue'
 
-// SQL 工作台（MySQL/PG）：SQL 编辑器 + 只读结果网格 ⇄ 表浏览（可编辑）+ 结构面板。
+defineOptions({ name: 'SqlWorkbench' })
 const props = defineProps<{
   instanceId: number
   db: string
   schema: string
   table: string
   tables: DbTableInfo[]
+  kind: string
 }>()
 
 const toast = useFaToast()
 const mode = ref<'sql' | 'browse' | 'structure'>(props.table ? 'browse' : 'sql')
 
-const sqlEditorRef = useTemplateRef<InstanceType<typeof SqlEditor>>('sqlEditor')
-const sqlDraft = ref('')
+const sqlEditor = useTemplateRef<InstanceType<typeof SqlEditor>>('sqlEditor')
+const browseGrid = useTemplateRef<InstanceType<typeof DataGrid>>('browseGrid')
+const { tabs, activeId, active, maxTabs, addTab, closeTab, run, cancel, saved, recent, saveQuery, removeSaved, clearHistory } = useSqlQueries(props.instanceId, props.db)
+const queriesOpen = ref(false)
+const libraryTab = ref<'history' | 'saved'>('history')
+const queryName = ref('')
+const importing = ref(false)
+const isView = computed(() => props.kind === 'view')
 
-// ---- 查询历史 ----
-const history = useQueryHistory(() => props.instanceId)
-const histOpen = ref(false)
-
-// ---- SQL 查询 ----
-const queryResult = ref<DbQueryResult>()
-const queryError = ref('')
-const querying = ref(false)
-
-async function runQuery() {
-  if (querying.value) {
-    return
-  }
-  const sql = sqlEditorRef.value?.getValue().trim()
-  if (!sql || !props.db) {
+function runQuery() {
+  const query = sqlEditor.value?.getQuery() || active.value.sql.trim()
+  if (!query || !props.db) {
     toast.warning(i18n.global.t('dbadmin.workbench.selectDbAndQuery'))
     return
   }
-  queryError.value = ''
-  querying.value = true
-  try {
-    queryResult.value = await apiDBA.query(props.instanceId, props.db, sql)
-    history.push(sql)
-  }
-  catch (e: any) {
-    queryError.value = e?.message || i18n.global.t('dbadmin.common.queryFailed')
-    queryResult.value = undefined
-  }
-  finally {
-    querying.value = false
-  }
+  return run(query)
 }
 
-function recall(item: { sql: string }) {
-  sqlEditorRef.value?.setValue(item.sql)
-  histOpen.value = false
+function recall(sql: string) {
+  if (active.value.sql.trim() && active.value.sql !== sql) {
+    addTab(sql)
+  }
+  else {
+    active.value.sql = sql
+  }
+  queriesOpen.value = false
+}
+
+function saveCurrentQuery() {
+  const name = queryName.value.trim()
+  if (!name || !active.value.sql.trim()) {
+    return
+  }
+  saveQuery(name, active.value.sql)
+  queryName.value = ''
+}
+
+async function prepareToLeave() {
+  return !importing.value && (await browseGrid.value?.prepareToLeave() ?? true)
+}
+
+defineExpose({ prepareToLeave })
+
+async function changeMode(next: typeof mode.value) {
+  if (next !== mode.value && await prepareToLeave()) {
+    mode.value = next
+  }
 }
 
 // ---- SQL 文件导入（恢复通道执行） ----
@@ -66,7 +76,6 @@ const importMode = ref<'upload' | 'path'>('upload')
 const importFile = ref<File | null>(null)
 const importFileInput = useTemplateRef<HTMLInputElement>('importFileInput')
 const importPath = ref('')
-const importing = ref(false)
 const importResult = ref('')
 
 function openImport() {
@@ -132,17 +141,18 @@ const sortCol = ref('')
 const sortDir = ref<'asc' | 'desc'>('asc')
 const browseError = ref('')
 
-const LIMIT = 200
+const browseSize = ref(50)
+const filters = ref<DbBrowseFilter[]>([])
 const tableScope = computed(() => JSON.stringify([props.schema, props.table]))
-let browseRequest = 0
+let browseController: AbortController | undefined
 
 async function loadBrowse(offset = 0) {
-  const request = ++browseRequest
+  browseController?.abort()
   if (!props.table || !props.db) {
-    browse.value = undefined
-    browseLoading.value = false
     return
   }
+  const controller = new AbortController()
+  browseController = controller
   browseLoading.value = true
   browseError.value = ''
   try {
@@ -153,33 +163,44 @@ async function loadBrowse(offset = 0) {
       sortCol: sortCol.value || undefined,
       sortDir: sortDir.value,
       offset,
-      limit: LIMIT,
-    })
-    if (request === browseRequest) {
-      browse.value = result
+      limit: browseSize.value,
+      filters: filters.value.length ? filters.value : undefined,
+    }, controller.signal)
+    if (controller.signal.aborted) {
+      return
     }
+    if (result.offset > 0 && result.offset >= result.total) {
+      await loadBrowse(Math.max(0, Math.floor((result.total - 1) / result.limit) * result.limit))
+      return
+    }
+    browse.value = result
   }
-  catch (e: any) {
-    if (request === browseRequest) {
-      browseError.value = e?.message || i18n.global.t('dbadmin.workbench.loadFailed')
-      browse.value = undefined
+  catch (error: any) {
+    if (!controller.signal.aborted) {
+      browseError.value = error?.message || i18n.global.t('dbadmin.workbench.loadFailed')
     }
   }
   finally {
-    if (request === browseRequest) {
+    if (browseController === controller) {
+      browseController = undefined
       browseLoading.value = false
     }
   }
 }
 
-function onSort(col: string) {
-  if (sortCol.value === col) {
-    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  }
-  else {
-    sortCol.value = col
-    sortDir.value = 'asc'
-  }
+function onSort(column: string) {
+  sortDir.value = sortCol.value === column && sortDir.value === 'asc' ? 'desc' : 'asc'
+  sortCol.value = column
+  loadBrowse(0)
+}
+
+function applyFilters(next: DbBrowseFilter[]) {
+  filters.value = next
+  loadBrowse(0)
+}
+
+function changeSize(size: number) {
+  browseSize.value = size
   loadBrowse(0)
 }
 
@@ -205,10 +226,12 @@ async function rowDelete(pk: Record<string, unknown>) {
   try {
     await apiDBA.rowDelete(props.instanceId, { db: props.db, schema: props.schema || undefined, table: props.table, pk })
     toast.success(i18n.global.t('dbadmin.common.deleted'))
-    loadBrowse(browse.value?.offset ?? 0)
+    await loadBrowse(browse.value?.offset ?? 0)
+    return true
   }
   catch (e: any) {
     toast.error(i18n.global.t('dbadmin.common.deleteFailed'), { description: e?.message })
+    return false
   }
 }
 
@@ -229,7 +252,8 @@ async function rowInsert(values: Record<string, unknown>) {
 }
 
 watch(tableScope, () => {
-  browseRequest++
+  browseController?.abort()
+  filters.value = []
   sortCol.value = ''
   sortDir.value = 'asc'
   browse.value = undefined
@@ -268,15 +292,10 @@ watch(tableScope, async (scope, _, onCleanup) => {
   }
 }, { immediate: true })
 
-watch(mode, (next, previous) => {
-  if (previous === 'sql' && next !== 'sql' && sqlEditorRef.value) {
-    sqlDraft.value = sqlEditorRef.value.getValue()
-    histOpen.value = false
-  }
-})
+onBeforeUnmount(() => browseController?.abort())
 
 watchEffect(() => {
-  sqlEditorRef.value?.setHints(
+  sqlEditor.value?.setHints(
     props.tables.filter(table => table.kind !== 'view').map(table => table.name),
     props.tables.filter(table => table.kind === 'view').map(table => table.name),
     browseColumnsMeta.value.map(column => column.name),
@@ -285,84 +304,140 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 size-full min-h-0 min-w-0">
-    <div class="flex shrink-0 flex-wrap gap-2 items-center">
-      <div class="p-1 rounded-lg bg-muted/65 flex flex-wrap gap-1 items-center">
-        <FaButton :variant="mode === 'sql' ? 'outline' : 'ghost'" size="sm" :aria-pressed="mode === 'sql'" @click="mode = 'sql'">
-          {{ $t('dbadmin.workbench.sqlQuery') }}
+  <div class="sql-workbench flex flex-1 flex-col min-h-0 min-w-0 overflow-auto">
+    <YdTableToolbar>
+      <FaButton :variant="mode === 'sql' ? 'secondary' : 'ghost'" size="sm" :aria-pressed="mode === 'sql'" @click="changeMode('sql')">
+        <FaIcon name="i-lucide:terminal" /> {{ $t('dbadmin.workbench.sqlQuery') }}
+      </FaButton>
+      <FaButton :variant="mode === 'browse' ? 'secondary' : 'ghost'" size="sm" :aria-pressed="mode === 'browse'" :disabled="!table" @click="changeMode('browse')">
+        <FaIcon name="i-lucide:table-2" /> {{ $t('dbadmin.workbench.browseData') }}
+      </FaButton>
+      <FaButton :variant="mode === 'structure' ? 'secondary' : 'ghost'" size="sm" :aria-pressed="mode === 'structure'" :disabled="!table" @click="changeMode('structure')">
+        <FaIcon name="i-lucide:list-tree" /> {{ $t('dbadmin.workbench.structure') }}
+      </FaButton>
+      <template #actions>
+        <template v-if="mode === 'sql' && db">
+          <FaButton size="sm" variant="outline" @click="queriesOpen = true">
+            <FaIcon name="i-lucide:bookmark" /> {{ $t('dbadmin.workbench.queryLibrary') }}
+          </FaButton>
+          <FaButton v-if="active.controller" size="sm" variant="outline" @click="cancel">
+            <FaIcon name="i-lucide:square" /> {{ $t('common.cancel') }}
+          </FaButton>
+          <FaButton v-else size="sm" :disabled="!active.sql.trim()" :title="$t('dbadmin.workbench.sqlHint')" @click="runQuery">
+            <FaIcon name="i-lucide:play" /> {{ $t('dbadmin.workbench.execute') }}
+          </FaButton>
+          <FaButton size="sm" variant="outline" @click="openImport">
+            <FaIcon name="i-lucide:upload" /> {{ $t('dbadmin.workbench.importSql') }}
+          </FaButton>
+        </template>
+        <FaButton v-if="mode === 'browse'" variant="outline" size="icon-sm" :title="$t('common.refresh')" :aria-label="$t('common.refresh')" :loading="browseLoading" @click="loadBrowse(browse?.offset ?? 0)">
+          <FaIcon name="i-lucide:refresh-cw" />
         </FaButton>
-        <FaButton :variant="mode === 'browse' ? 'outline' : 'ghost'" size="sm" :aria-pressed="mode === 'browse'" :disabled="!table" @click="mode = 'browse'">
-          {{ $t('dbadmin.workbench.browseData') }}
-        </FaButton>
-        <FaButton :variant="mode === 'structure' ? 'outline' : 'ghost'" size="sm" :aria-pressed="mode === 'structure'" :disabled="!table" @click="mode = 'structure'">
-          {{ $t('dbadmin.workbench.structure') }}
-        </FaButton>
-      </div>
-      <div v-if="mode === 'sql'" class="ml-auto flex flex-wrap gap-2 items-center">
-        <FaButton size="sm" variant="outline" :disabled="!db" @click="openImport">
-          {{ $t('dbadmin.workbench.importSql') }}
-        </FaButton>
-        <FaButton size="sm" :loading="querying" :disabled="!db" @click="runQuery">
-          <FaIcon name="i-lucide:play" /> {{ $t('dbadmin.workbench.execute') }}
-        </FaButton>
-      </div>
-    </div>
+      </template>
+    </YdTableToolbar>
 
     <template v-if="mode === 'sql'">
-      <div class="border rounded-lg shrink-0 h-36 relative md:h-44">
-        <SqlEditor v-if="db" ref="sqlEditor" :initial-value="sqlDraft" @run="runQuery" />
-        <div v-else class="text-sm text-muted-foreground p-3 text-center grid size-full place-items-center">
-          {{ $t('dbadmin.selectDatabaseHint') }}
-        </div>
-        <FaButton
-          v-if="db"
-          variant="outline" size="sm" class="text-xs px-2 bg-background h-7 right-3 top-2 absolute z-10"
-          :aria-expanded="histOpen" @click="histOpen = !histOpen"
-        >
-          <FaIcon name="i-lucide:history" /> {{ $t('dbadmin.workbench.history', { n: history.list.value.length }) }}
-        </FaButton>
-        <div v-if="histOpen" class="p-1 border rounded-lg bg-popover max-h-48 max-w-[calc(100%-1.5rem)] w-80 shadow-lg right-3 top-10 absolute z-20 overflow-auto">
-          <FaButton
-            v-for="(item, i) in history.list.value" :key="i" variant="ghost" size="sm" class="text-xs font-mono px-2 w-full justify-start"
-            :title="item.sql" @click="recall(item)"
-          >
-            <span class="min-w-0 truncate">{{ item.sql }}</span>
+      <template v-if="db">
+        <div class="px-2 py-1 border-b bg-muted/25 flex shrink-0 min-w-0 items-center">
+          <div class="flex flex-1 gap-1 min-w-0 items-center overflow-x-auto">
+            <div v-for="tab in tabs" :key="tab.id" class="rounded flex shrink-0 items-center" :class="activeId === tab.id ? 'bg-muted' : ''">
+              <FaButton variant="ghost" size="sm" :aria-pressed="activeId === tab.id" @click="activeId = tab.id">
+                <FaIcon v-if="tab.controller" name="i-line-md:loading-twotone-loop" />
+                {{ $t('dbadmin.workbench.queryTab', { n: tab.id }) }}
+              </FaButton>
+              <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.workbench.closeTab')" :aria-label="$t('dbadmin.workbench.closeTab')" @click="closeTab(tab)">
+                <FaIcon name="i-lucide:x" />
+              </FaButton>
+            </div>
+          </div>
+          <FaButton variant="ghost" size="icon-sm" :disabled="tabs.length >= maxTabs" :title="$t('dbadmin.workbench.newTab')" :aria-label="$t('dbadmin.workbench.newTab')" @click="addTab()">
+            <FaIcon name="i-lucide:plus" />
           </FaButton>
-          <div v-if="!history.list.value.length" class="text-xs text-muted-foreground px-2 py-3 text-center">
-            {{ $t('dbadmin.workbench.noHistory') }}
-          </div>
-          <div v-else class="p-1 text-right border-t">
-            <FaButton variant="ghost" size="sm" class="text-destructive!" @click="history.clear()">
-              {{ $t('dbadmin.workbench.clearHistory') }}
-            </FaButton>
-          </div>
         </div>
+        <div class="sql-editor-area border-b min-h-0 min-w-0 relative">
+          <SqlEditor :key="activeId" ref="sqlEditor" v-model="active.sql" @run="runQuery" />
+        </div>
+        <div v-if="active.error" class="text-xs text-destructive px-3 py-2 bg-destructive/5 max-h-20 break-words overflow-auto" role="alert">
+          {{ active.error }}
+        </div>
+        <div v-if="active.cancelled" class="text-xs text-muted-foreground px-3 py-2 border-b" role="status">
+          {{ $t('dbadmin.workbench.queryCancelled') }}
+        </div>
+        <DataGrid
+          v-if="active.controller || active.result" :key="activeId" class="sql-results min-h-0"
+          :columns="active.result?.columns ?? []" :rows="active.result?.rows ?? []" :loading="!!active.controller" :elapsed="active.result?.elapsed"
+        />
+        <div v-else class="text-sm text-muted-foreground px-3 py-4 text-center flex-1 grid place-items-center">
+          {{ $t('dbadmin.workbench.sqlHint') }}
+        </div>
+      </template>
+      <div v-else class="text-sm text-muted-foreground px-3 py-4 text-center flex-1 grid place-items-center">
+        {{ $t('dbadmin.selectDatabaseHint') }}
       </div>
-      <p v-if="db" class="text-xs text-muted-foreground">
-        {{ $t('dbadmin.workbench.sqlHint') }}
-      </p>
-      <div v-if="queryError" class="text-xs text-destructive p-2 border border-destructive/30 rounded-lg bg-destructive/5 shrink-0" role="alert">
-        {{ queryError }}
-      </div>
-      <DataGrid
-        v-if="querying || queryResult" class="flex-1 min-h-28"
-        :columns="queryResult?.columns ?? []" :rows="queryResult?.rows ?? []" :loading="querying" :elapsed="queryResult?.elapsed"
-      />
     </template>
 
     <template v-else-if="mode === 'browse'">
-      <div v-if="browseError" class="text-xs text-destructive p-2 border border-destructive/30 rounded-lg bg-destructive/5 shrink-0" role="alert">
+      <div v-if="browseError" class="text-xs text-destructive px-3 py-2 bg-destructive/5 shrink-0 max-h-20 break-words overflow-auto" role="alert">
         {{ browseError }}
       </div>
       <DataGrid
-        v-if="table" :key="tableScope" class="flex-1 min-h-36"
+        v-if="table" :key="tableScope" ref="browseGrid" class="sql-results"
         :columns="browse?.columns ?? []" :rows="browse?.rows ?? []"
-        :total="browse?.total" :offset="browse?.offset" :limit="browse?.limit" :loading="browseLoading" :elapsed="browse?.elapsed"
-        editable :pk-columns="browsePK" :column-meta="browseColumnsMeta" :save-rows="saveRows" :insert-row="rowInsert"
-        @page="loadBrowse" @sort="onSort" @row-delete="rowDelete"
-      />
+        :total="browse?.total ?? 0" :offset="browse?.offset" :limit="browse?.limit ?? browseSize" :loading="browseLoading" :load-failed="!!browseError" :elapsed="browse?.elapsed"
+        :sort-column="sortCol" :sort-direction="sortDir" :sortable="true"
+        :editable="!isView" :pk-columns="browsePK" :column-meta="browseColumnsMeta" :save-rows="saveRows" :insert-row="rowInsert" :delete-row="rowDelete"
+        @page="loadBrowse" @size="changeSize" @sort="onSort"
+      >
+        <template #filters>
+          <SqlFilters :filters="filters" :columns="browse?.columns ?? browseColumnsMeta.map(item => item.name)" :loading="browseLoading" @apply="applyFilters" />
+        </template>
+      </DataGrid>
     </template>
-    <TableMeta v-else-if="table" :key="tableScope" class="flex-1 min-h-36" :instance-id="instanceId" :db="db" :schema="schema" :table="table" />
+    <TableMeta v-else-if="table" :key="tableScope" :instance-id="instanceId" :db="db" :schema="schema" :table="table" :read-only="isView" />
+
+    <FaModal v-model="queriesOpen" :title="$t('dbadmin.workbench.queryLibrary')" :destroy-on-close="true" class="max-w-2xl!">
+      <FaTabs v-model="libraryTab" :list="[{ label: $t('dbadmin.workbench.history', { n: recent.length }), value: 'history' }, { label: $t('dbadmin.workbench.savedQueries'), value: 'saved' }]" />
+      <div v-if="libraryTab === 'saved'" class="my-2 flex flex-wrap gap-2 items-center">
+        <FaInput v-model="queryName" class="flex-1 min-w-0" :placeholder="$t('dbadmin.workbench.queryName')" :aria-label="$t('dbadmin.workbench.queryName')" @keyup.enter="saveCurrentQuery" />
+        <FaButton size="sm" :disabled="!queryName.trim() || !active.sql.trim()" @click="saveCurrentQuery">
+          {{ $t('dbadmin.workbench.saveQuery') }}
+        </FaButton>
+      </div>
+      <div class="max-h-72 overflow-auto space-y-1">
+        <template v-if="libraryTab === 'history'">
+          <FaButton
+            v-for="item in recent" :key="item.at + item.sql" variant="ghost" size="sm" class="font-mono w-full justify-start"
+            :title="item.sql" :disabled="tabs.length >= maxTabs && !!active.sql.trim() && active.sql !== item.sql" @click="recall(item.sql)"
+          >
+            <span class="truncate">{{ item.sql }}</span>
+          </FaButton>
+          <p v-if="!recent.length" class="text-sm text-muted-foreground py-4 text-center">
+            {{ $t('dbadmin.workbench.noHistory') }}
+          </p>
+        </template>
+        <template v-else>
+          <div v-for="item in saved" :key="item.name" class="flex gap-1 min-w-0 items-center">
+            <FaButton variant="ghost" size="sm" class="flex-1 min-w-0 justify-start" :title="item.sql" :disabled="tabs.length >= maxTabs && !!active.sql.trim() && active.sql !== item.sql" @click="recall(item.sql)">
+              <span class="truncate">{{ item.name }}</span>
+            </FaButton>
+            <FaButton variant="ghost" size="icon-sm" :aria-label="$t('common.remove')" @click="removeSaved(item.name)">
+              <FaIcon name="i-lucide:trash" />
+            </FaButton>
+          </div>
+          <p v-if="!saved.length" class="text-sm text-muted-foreground py-4 text-center">
+            {{ $t('dbadmin.workbench.noSavedQueries') }}
+          </p>
+        </template>
+      </div>
+      <template #footer>
+        <FaButton v-if="libraryTab === 'history' && recent.length" variant="outline" size="sm" @click="clearHistory">
+          {{ $t('dbadmin.workbench.clearHistory') }}
+        </FaButton>
+        <FaButton variant="outline" size="sm" @click="queriesOpen = false">
+          {{ $t('common.close') }}
+        </FaButton>
+      </template>
+    </FaModal>
     <!-- 导入 SQL 弹窗 -->
     <FaModal v-model="importOpen" :title="$t('dbadmin.import.title')" class="max-w-xl!">
       <div class="text-sm p-1 space-y-3">
@@ -408,3 +483,13 @@ watchEffect(() => {
     </FaModal>
   </div>
 </template>
+
+<style scoped>
+.sql-editor-area {
+  flex: 0 0 clamp(5rem, 34%, 17rem);
+}
+
+.sql-results {
+  flex: 1 0 8rem;
+}
+</style>

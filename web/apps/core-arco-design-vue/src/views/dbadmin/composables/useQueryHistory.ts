@@ -1,5 +1,5 @@
 // 查询历史：localStorage 按实例保存（上限 200 条，参考 DBClient，点击回填）。
-export interface QueryHistoryItem { sql: string, at: number }
+export interface QueryHistoryItem { sql: string, at: number, db?: string }
 
 const MAX = 200
 
@@ -29,22 +29,25 @@ export function useQueryHistory(instanceId: () => number) {
     }
   }
 
-  function push(sql: string) {
+  function push(sql: string, db: string) {
     const text = sql.trim()
     if (!text) {
       return
     }
     // 去重置顶
-    list.value = [{ sql: text, at: Date.now() }, ...list.value.filter(i => i.sql !== text)].slice(0, MAX)
+    load()
+    list.value = [{ sql: text, at: Date.now(), db }, ...list.value.filter(i => i.sql !== text || i.db !== db)].slice(0, MAX)
     persist()
   }
 
-  function clear() {
-    list.value = []
+  function clear(db: string) {
+    load()
+    list.value = list.value.filter(i => i.db && i.db !== db)
     persist()
   }
 
   watch(instanceId, load, { immediate: true })
+  onActivated(load)
 
   return { list, push, clear }
 }

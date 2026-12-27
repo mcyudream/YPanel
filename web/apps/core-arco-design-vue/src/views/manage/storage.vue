@@ -19,7 +19,7 @@ const dialogVisible = ref(false)
 const editing = ref<StorageAccount | null>(null)
 const saving = ref(false)
 
-type StorageAccountInput = {
+interface StorageAccountInput {
   name: string
   type: 's3' | 'webdav' | 'sftp'
   endpoint: string
@@ -44,8 +44,16 @@ const fetchingKey = ref('')
 
 function emptyForm(): StorageAccountInput {
   return {
-    name: '', type: 's3', endpoint: '', region: '', bucket: '', accessKey: '',
-    secret: '', backupPath: 'ypanel-backups', useSSL: true, remark: '',
+    name: '',
+    type: 's3',
+    endpoint: '',
+    region: '',
+    bucket: '',
+    accessKey: '',
+    secret: '',
+    backupPath: 'ypanel-backups',
+    useSSL: true,
+    remark: '',
   }
 }
 
@@ -71,8 +79,16 @@ function openCreate() {
 function openEdit(a: StorageAccount) {
   editing.value = a
   form.value = {
-    name: a.name, type: a.type, endpoint: a.endpoint, region: a.region, bucket: a.bucket,
-    accessKey: a.accessKey, secret: '', backupPath: a.backupPath, useSSL: a.useSSL, remark: a.remark,
+    name: a.name,
+    type: a.type,
+    endpoint: a.endpoint,
+    region: a.region,
+    bucket: a.bucket,
+    accessKey: a.accessKey,
+    secret: '',
+    backupPath: a.backupPath,
+    useSSL: a.useSSL,
+    remark: a.remark,
   }
   dialogVisible.value = true
 }
@@ -132,8 +148,9 @@ async function openBrowse(a: StorageAccount) {
 }
 
 async function loadObjects() {
-  if (!browseAccount.value)
+  if (!browseAccount.value) {
     return
+  }
   browseLoading.value = true
   try {
     browseObjects.value = await storageApi.objects(browseAccount.value.id, browseCategory.value.trim())
@@ -147,8 +164,9 @@ async function loadObjects() {
 }
 
 async function fetchObject(o: StorageObject) {
-  if (!browseAccount.value)
+  if (!browseAccount.value) {
     return
+  }
   fetchingKey.value = o.name
   try {
     const out = await storageApi.fetch(browseAccount.value.id, o.name, '/opt/ypanel/backups/restore')
@@ -163,8 +181,9 @@ async function fetchObject(o: StorageObject) {
 }
 
 function removeObject(o: StorageObject) {
-  if (!browseAccount.value)
+  if (!browseAccount.value) {
     return
+  }
   const acct = browseAccount.value
   modal.confirm({
     title: i18n.global.t('storage.objRemoveTitle'),
@@ -187,62 +206,66 @@ onMounted(load)
 </script>
 
 <template>
-  <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="save" :size="24" />
-          <span>{{ $t('storage.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('storage.desc') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton size="sm" @click="openCreate">
-          <YdMorphIcon name="save" :size="14" class="mr-1" /> {{ $t('storage.create') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain>
-      <div class="overflow-x-auto rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <template #actions>
+          <div class="flex gap-2 items-center">
+            <FaButton size="sm" @click="openCreate">
+              <YdMorphIcon name="save" :size="14" class="mr-1" /> {{ $t('storage.create') }}
+            </FaButton>
+          </div>
+        </template>
+      </YdTableToolbar>
+      <YdTableFrame>
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-4 py-2">{{ $t('common.name') }}</th>
-              <th class="hidden w-28 px-4 py-2 sm:table-cell">{{ $t('common.type') }}</th>
-              <th class="hidden px-4 py-2 md:table-cell">{{ $t('storage.endpoint') }}</th>
-              <th class="hidden w-44 px-4 py-2 lg:table-cell">{{ $t('storage.pathHeader') }}</th>
-              <th class="w-52 px-4 py-2 text-right">{{ $t('common.operation') }}</th>
+              <th class="px-4 py-2">
+                {{ $t('common.name') }}
+              </th>
+              <th class="px-4 py-2 w-28 hidden sm:table-cell">
+                {{ $t('common.type') }}
+              </th>
+              <th class="px-4 py-2 hidden md:table-cell">
+                {{ $t('storage.endpoint') }}
+              </th>
+              <th class="px-4 py-2 w-44 hidden lg:table-cell">
+                {{ $t('storage.pathHeader') }}
+              </th>
+              <th class="px-4 py-2 text-right w-52">
+                {{ $t('common.operation') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loading && !accounts.length">
-              <td colspan="5" class="px-4 py-10 text-center text-muted-foreground">
+              <td colspan="5" class="text-muted-foreground px-4 py-10 text-center">
                 {{ $t('common.loading') }}
               </td>
             </tr>
             <tr v-else-if="!accounts.length">
-              <td colspan="5" class="px-4 py-10 text-center text-muted-foreground">
+              <td colspan="5" class="text-muted-foreground px-4 py-10 text-center">
                 {{ $t('storage.empty') }}
               </td>
             </tr>
             <tr v-for="a in accounts" :key="a.id" class="border-t transition-colors hover:bg-accent/30">
               <td class="px-4 py-2.5">
-                <div class="font-medium">{{ a.name }}</div>
+                <div class="font-medium">
+                  {{ a.name }}
+                </div>
                 <div v-if="a.remark" class="text-xs text-muted-foreground">
                   {{ a.remark }}
                 </div>
               </td>
-              <td class="hidden px-4 py-2.5 text-xs text-muted-foreground sm:table-cell">
+              <td class="text-xs text-muted-foreground px-4 py-2.5 hidden sm:table-cell">
                 {{ typeLabels[a.type] || a.type }}
               </td>
-              <td class="hidden px-4 py-2.5 font-mono text-xs text-muted-foreground md:table-cell">
+              <td class="text-xs text-muted-foreground font-mono px-4 py-2.5 hidden md:table-cell">
                 {{ a.type === 'webdav' ? a.endpoint : `${a.useSSL ? 'https' : 'http'}://${a.endpoint}` }}
                 <span v-if="a.bucket"> / {{ a.bucket }}</span>
               </td>
-              <td class="hidden px-4 py-2.5 font-mono text-xs text-muted-foreground lg:table-cell">
+              <td class="text-xs text-muted-foreground font-mono px-4 py-2.5 hidden lg:table-cell">
                 {{ a.backupPath }}
               </td>
               <td class="px-4 py-2.5 text-right">
@@ -262,13 +285,13 @@ onMounted(load)
             </tr>
           </tbody>
         </table>
-      </div>
-    </FaPageMain>
+      </YdTableFrame>
+    </YdTablePage>
 
     <!-- 新建/编辑账号 -->
     <FaModal v-model="dialogVisible" :title="editing ? $t('storage.editTitle', { name: editing.name }) : $t('storage.create')" :destroy-on-close="true">
       <div class="space-y-3">
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="gap-3 grid grid-cols-1 sm:grid-cols-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">{{ $t('common.name') }}</span>
             <FaInput v-model="form.name" :placeholder="$t('storage.namePlaceholder')" class="w-full" />
@@ -287,7 +310,7 @@ onMounted(load)
           </span>
           <FaInput v-model="form.endpoint" :placeholder="form.type === 's3' ? 'minio.example.com:9000' : form.type === 'sftp' ? '192.168.1.10:22' : 'https://nas.local:5006/dav'" class="w-full" />
         </label>
-        <div v-if="form.type === 's3'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div v-if="form.type === 's3'" class="gap-3 grid grid-cols-1 sm:grid-cols-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">{{ $t('storage.bucket') }}</span>
             <FaInput v-model="form.bucket" placeholder="ypanel" class="w-full" />
@@ -297,7 +320,7 @@ onMounted(load)
             <FaInput v-model="form.region" placeholder="us-east-1 / oss-cn-hangzhou" class="w-full" />
           </label>
         </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="gap-3 grid grid-cols-1 sm:grid-cols-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">{{ form.type === 's3' ? $t('storage.accessKey') : $t('storage.username') }}</span>
             <FaInput v-model="form.accessKey" class="w-full" />
@@ -307,12 +330,12 @@ onMounted(load)
             <FaInput v-model="form.secret" type="password" class="w-full" :placeholder="editing ? $t('storage.keepSecretPlaceholder') : ''" />
           </label>
         </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="gap-3 grid grid-cols-1 sm:grid-cols-2">
           <label class="block space-y-1">
             <span class="text-xs text-muted-foreground">{{ $t('storage.backupPath') }}</span>
             <FaInput v-model="form.backupPath" placeholder="ypanel-backups" class="w-full" />
           </label>
-          <label v-if="form.type === 's3'" class="flex items-end gap-2 pb-2">
+          <label v-if="form.type === 's3'" class="pb-2 flex gap-2 items-end">
             <input v-model="form.useSSL" type="checkbox" class="accent-[var(--primary)]">
             <span class="text-xs text-muted-foreground">{{ $t('storage.useSSL') }}</span>
           </label>
@@ -323,7 +346,7 @@ onMounted(load)
         </label>
       </div>
       <template #footer>
-        <div class="flex justify-end gap-2">
+        <div class="flex gap-2 justify-end">
           <FaButton variant="outline" size="sm" @click="dialogVisible = false">
             {{ $t('common.cancel') }}
           </FaButton>
@@ -337,41 +360,49 @@ onMounted(load)
     <!-- 远端对象浏览 -->
     <FaModal v-model="browseVisible" :title="$t('storage.browseTitle', { name: browseAccount?.name || '' })" :destroy-on-close="true">
       <div class="space-y-3">
-        <div class="flex items-center gap-2">
+        <div class="flex gap-2 items-center">
           <FaInput v-model="browseCategory" :placeholder="$t('storage.categoryPlaceholder')" class="flex-1" @keyup.enter="loadObjects" />
           <FaButton variant="outline" size="sm" :loading="browseLoading" @click="loadObjects">
             {{ $t('common.refresh') }}
           </FaButton>
         </div>
-        <div class="max-h-96 overflow-auto rounded-lg border">
-          <table class="w-full text-sm">
-            <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+        <div class="border rounded-lg max-h-96 overflow-auto">
+          <table class="text-sm w-full">
+            <thead class="text-xs text-muted-foreground text-left bg-muted/50">
               <tr>
-                <th class="px-3 py-2">{{ $t('storage.objectName') }}</th>
-                <th class="hidden w-24 px-3 py-2 sm:table-cell">{{ $t('common.size') }}</th>
-                <th class="hidden w-44 px-3 py-2 md:table-cell">{{ $t('common.time') }}</th>
-                <th class="w-32 px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+                <th class="px-3 py-2">
+                  {{ $t('storage.objectName') }}
+                </th>
+                <th class="px-3 py-2 w-24 hidden sm:table-cell">
+                  {{ $t('common.size') }}
+                </th>
+                <th class="px-3 py-2 w-44 hidden md:table-cell">
+                  {{ $t('common.time') }}
+                </th>
+                <th class="px-3 py-2 text-right w-32">
+                  {{ $t('common.operation') }}
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="browseLoading && !browseObjects.length">
-                <td colspan="4" class="px-3 py-8 text-center text-muted-foreground">
+                <td colspan="4" class="text-muted-foreground px-3 py-8 text-center">
                   {{ $t('common.loading') }}
                 </td>
               </tr>
               <tr v-else-if="!browseObjects.length">
-                <td colspan="4" class="px-3 py-8 text-center text-muted-foreground">
+                <td colspan="4" class="text-muted-foreground px-3 py-8 text-center">
                   {{ $t('storage.objEmpty') }}
                 </td>
               </tr>
               <tr v-for="o in browseObjects" :key="o.name" class="border-t transition-colors hover:bg-accent/30">
-                <td class="px-3 py-2 font-mono text-xs break-all">
+                <td class="text-xs font-mono px-3 py-2 break-all">
                   {{ o.name }}
                 </td>
-                <td class="hidden px-3 py-2 text-xs tabular-nums text-muted-foreground sm:table-cell">
+                <td class="text-xs text-muted-foreground px-3 py-2 hidden tabular-nums sm:table-cell">
                   {{ o.sizeMb.toFixed(2) }} MB
                 </td>
-                <td class="hidden px-3 py-2 text-xs tabular-nums text-muted-foreground md:table-cell">
+                <td class="text-xs text-muted-foreground px-3 py-2 hidden tabular-nums md:table-cell">
                   {{ new Date(o.modTime).toLocaleString('zh-CN', { hour12: false }) }}
                 </td>
                 <td class="px-3 py-2 text-right">

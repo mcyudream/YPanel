@@ -135,29 +135,26 @@ func (d *pgDriver) BrowsePage(ctx context.Context, req BrowsePageReq) (*PagedRes
 	if req.Offset < 0 {
 		req.Offset = 0
 	}
-	order := ""
-	if req.SortCol != "" {
-		if req.SortDir != "desc" {
-			req.SortDir = "asc"
-		}
-		if err := ValidateIdent(req.SortCol); err != nil {
-			return nil, err
-		}
-		order = fmt.Sprintf(` ORDER BY %q %s`, req.SortCol, strings.ToUpper(req.SortDir))
-	} else if pks, _ := d.PrimaryKey(ctx, req.DB, req.Schema, req.Table); len(pks) > 0 {
-		order = fmt.Sprintf(` ORDER BY %q ASC`, pks[0])
+	where, args, err := browseFilterClause(req.Filters, true)
+	if err != nil {
+		return nil, err
+	}
+	pks, _ := d.PrimaryKey(ctx, req.DB, req.Schema, req.Table)
+	order, err := browseOrder(req, pks, quotePGIdent)
+	if err != nil {
+		return nil, err
 	}
 	start := time.Now()
 	var total int64
-	if err := p.QueryRow(ctx, "SELECT COUNT(*) FROM "+ref).Scan(&total); err != nil {
+	if err := p.QueryRow(ctx, "SELECT COUNT(*) FROM "+ref+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := p.Query(ctx, fmt.Sprintf("SELECT * FROM %s%s LIMIT %d OFFSET %d", ref, order, req.Limit, req.Offset))
+	rows, err := p.Query(ctx, fmt.Sprintf("SELECT * FROM %s%s%s LIMIT %d OFFSET %d", ref, where, order, req.Limit, req.Offset), args...)
 	if err != nil {
 		return nil, errs.Wrapc(errs.CodeFileOpFailed, err.Error())
 	}
 	defer rows.Close()
-	out := &PagedResult{Total: total, Offset: req.Offset, Limit: req.Limit, Elapsed: time.Since(start).Round(time.Millisecond).String()}
+	out := &PagedResult{Rows: make([][]any, 0, req.Limit), Total: total, Offset: req.Offset, Limit: req.Limit, Elapsed: time.Since(start).Round(time.Millisecond).String()}
 	for i, fd := range rows.FieldDescriptions() {
 		_ = i
 		out.Columns = append(out.Columns, string(fd.Name))

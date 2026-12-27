@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import type { FileEntry } from '@/api/modules/file'
-import apiFile, { fileExtApi } from '@/api/modules/file'
-import api from '@/api'
-import type { TrashItem, FileFavorite, FileShareRow } from '@/api/modules/file'
-import apiNode, { type NodeItem } from '@/api/modules/node'
-import YdNodeSelect from '@/components/YdNodeSelect/index.vue'
-import { fmtBytes } from '@/utils/format'
+import type { FileEntry, FileFavorite, FileShareRow, TrashItem } from '@/api/modules/file'
+import type { NodeItem } from '@/api/modules/node'
 import { useFaModal } from '@fantastic-admin/components'
+import api from '@/api'
+import apiFile, { fileExtApi } from '@/api/modules/file'
+import apiNode from '@/api/modules/node'
 import YdChmodDialog from '@/components/YdChmodDialog/index.vue'
 import YdDirPicker from '@/components/YdDirPicker/index.vue'
-import { useYwEmbed } from '@/views/desktop/embed'
+import YdNodeSelect from '@/components/YdNodeSelect/index.vue'
 import { i18n } from '@/locales'
+import { fmtBytes } from '@/utils/format'
+import { useYwEmbed } from '@/views/desktop/embed'
 import FileEditorWorkspace from '@/views/file_management/editor/Workspace.vue'
 
 defineOptions({
@@ -61,7 +61,6 @@ function pickNode(id: string) {
 }
 
 // ---- 格式化 ----
-
 
 function fmtTime(iso: string) {
   return new Date(iso).toLocaleString('zh-CN', { hour12: false })
@@ -367,7 +366,15 @@ async function doRemoteDownload() {
 const moreMenuItems = computed(() => [[
   { label: i18n.global.t('files.trash'), icon: 'i-lucide:trash-2', handle: () => openTrash() },
   { label: i18n.global.t('files.remoteDownload'), icon: 'i-lucide:cloud-download', handle: () => openRemote() },
-  { label: i18n.global.t('files.share'), icon: 'i-lucide:share-2', handle: () => { shareForm.value = { path: cwd.value, days: 7 }; lastShareLink.value = ''; openShares() } },
+  {
+    label: i18n.global.t('files.share'),
+    icon: 'i-lucide:share-2',
+    handle: () => {
+      shareForm.value = { path: cwd.value, days: 7 }
+      lastShareLink.value = ''
+      openShares()
+    },
+  },
 ]])
 
 // 行内「更多」菜单（移动端收纳低频操作；桌面保持全量平铺按钮不变）
@@ -439,10 +446,18 @@ const previewEntry = ref<FileEntry | null>(null)
 
 function previewKind(name: string): '' | 'image' | 'video' | 'audio' | 'pdf' {
   const ext = name.split('.').pop()?.toLowerCase() || ''
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(ext)) return 'image'
-  if (['mp4', 'webm', 'mkv', 'mov'].includes(ext)) return 'video'
-  if (['mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(ext)) return 'audio'
-  if (ext === 'pdf') return 'pdf'
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(ext)) {
+    return 'image'
+  }
+  if (['mp4', 'webm', 'mkv', 'mov'].includes(ext)) {
+    return 'video'
+  }
+  if (['mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(ext)) {
+    return 'audio'
+  }
+  if (ext === 'pdf') {
+    return 'pdf'
+  }
   return ''
 }
 
@@ -537,9 +552,12 @@ async function doCopyAcross() {
   try {
     const items = selectedEntries.value.map(e => ({ path: e.path, name: e.name, isDir: e.isDir }))
     const res = await apiFile.copyAcross({
-      srcNode: nodeId.value, srcPath: items[0]?.path || cwd.value,
-      dstNode: crossForm.value.dstNode, dstDir: crossForm.value.dstDir,
-      overwrite: crossForm.value.overwrite, items,
+      srcNode: nodeId.value,
+      srcPath: items[0]?.path || cwd.value,
+      dstNode: crossForm.value.dstNode,
+      dstDir: crossForm.value.dstDir,
+      overwrite: crossForm.value.overwrite,
+      items,
     })
     const taskId = (res.data as any)?.taskId
     useFaToast().info(i18n.global.t('files.list.crossTaskCreated'))
@@ -696,7 +714,7 @@ async function doCompress() {
   }
 }
 
-const archivePattern = /\.(tar\.gz|tgz|tar|zip)$/i
+const archivePattern = /\.(?:tar\.gz|tgz|tar|zip)$/i
 
 function isArchive(entry: FileEntry) {
   return !entry.isDir && archivePattern.test(entry.name)
@@ -815,8 +833,11 @@ function onDropToFiles(e: DragEvent) {
   if (payload.node !== nodeId.value) {
     const items = payload.items.map(x => ({ path: x.path, name: x.name, isDir: x.isDir }))
     apiFile.copyAcross({
-      srcNode: payload.node, srcPath: items[0]?.path || payload.fromCwd,
-      dstNode: nodeId.value, dstDir: cwd.value, items,
+      srcNode: payload.node,
+      srcPath: items[0]?.path || payload.fromCwd,
+      dstNode: nodeId.value,
+      dstDir: cwd.value,
+      items,
     }).then((res: any) => {
       useFaToast().info(i18n.global.t('files.list.crossTaskCreated'))
       const taskId = (res.data as any)?.taskId
@@ -829,11 +850,13 @@ function onDropToFiles(e: DragEvent) {
               if (t.status === 'success') {
                 useFaToast().success(i18n.global.t('files.list.crossDone'))
                 load()
-              } else {
+              }
+              else {
                 useFaToast().error(i18n.global.t('files.list.crossFailed'), { description: t.error || '' })
               }
             }
-          } catch {}
+          }
+          catch {}
         }, 2000)
       }
     }).catch((e: any) => {
@@ -914,83 +937,73 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div @dragover.prevent @drop.prevent="onDropToFiles">
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="folder-open" :size="24" />
-          <span>{{ $t('files.list.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('files.list.description') }}</span>
-      </template>
-      <div class="flex flex-wrap items-center gap-2">
+  <div class="yd-page-fill" @dragover.prevent @drop.prevent="onDropToFiles">
+    <YdTablePage>
+      <YdTableToolbar>
         <YdNodeSelect
           v-if="nodes.some(n => n.id !== 'local')"
           :model-value="nodeId"
           :nodes="nodes"
           @update:model-value="pickNode"
         />
-        <div class="flex min-w-0 items-center gap-1 max-md:w-full">
+        <div class="flex gap-1 min-w-0 items-center max-md:w-full">
           <FaInput
             v-model="searchKeyword"
             :placeholder="$t('files.list.searchPlaceholder')"
-            class="w-44! max-md:min-w-0 max-md:flex-1!"
+            class="max-md:min-w-0 w-44! max-md:flex-1!"
             @keyup.enter="doSearch"
           />
           <FaButton variant="outline" size="sm" :loading="searching" @click="doSearch">
             <FaIcon name="i-lucide:search" class="mr-1" /> {{ $t('common.search') }}
           </FaButton>
         </div>
-        <FaButton v-auth="['file:write']" variant="outline" size="sm" @click="mkdirVisible = true">
-          <FaIcon name="i-lucide:folder-plus" class="mr-1" /> {{ $t('files.common.newDir') }}
-        </FaButton>
-        <FaButton v-auth="['file:write']" variant="outline" size="sm" :disabled="uploading" @click="pickUpload">
-          <FaIcon name="i-lucide:upload" class="mr-1" /> {{ uploading ? $t('files.list.uploading', { n: uploadPercent }) : $t('files.list.uploadFile') }}
-        </FaButton>
-        <FaDropdown :items="batchMenuItems">
-          <FaButton variant="outline" size="sm" :disabled="!selected.size">
-            <FaIcon name="i-lucide:list-checks" class="mr-1" /> {{ $t('files.list.batch') }} ({{ selected.size }})
+        <template #actions>
+          <FaButton v-auth="['file:write']" variant="outline" size="sm" @click="mkdirVisible = true">
+            <FaIcon name="i-lucide:folder-plus" class="mr-1" /> {{ $t('files.common.newDir') }}
           </FaButton>
-        </FaDropdown>
-        <FaDropdown :items="moreMenuItems">
-          <FaButton variant="outline" size="sm">
-            {{ $t('files.more') }} <FaIcon name="i-lucide:chevron-down" class="ml-1 text-xs text-muted-foreground" />
+          <FaButton v-auth="['file:write']" variant="outline" size="sm" :disabled="uploading" @click="pickUpload">
+            <FaIcon name="i-lucide:upload" class="mr-1" /> {{ uploading ? $t('files.list.uploading', { n: uploadPercent }) : $t('files.list.uploadFile') }}
           </FaButton>
-        </FaDropdown>
-        <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
-          <FaIcon name="i-lucide:refresh-cw" class="text-sm" />
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain>
+          <FaDropdown :items="batchMenuItems">
+            <FaButton variant="outline" size="sm" :disabled="!selected.size">
+              <FaIcon name="i-lucide:list-checks" class="mr-1" /> {{ $t('files.list.batch') }} ({{ selected.size }})
+            </FaButton>
+          </FaDropdown>
+          <FaDropdown :items="moreMenuItems">
+            <FaButton variant="outline" size="sm">
+              {{ $t('files.more') }} <FaIcon name="i-lucide:chevron-down" class="text-xs text-muted-foreground ml-1" />
+            </FaButton>
+          </FaDropdown>
+          <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
+            <FaIcon name="i-lucide:refresh-cw" class="text-sm" />
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <!-- 面包屑 -->
-      <div class="mb-3 flex flex-wrap items-center gap-1 text-sm">
-        <span v-if="nodeId !== 'local'" class="mr-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+      <div class="text-sm px-3 py-2 flex shrink-0 flex-wrap gap-1 items-center">
+        <span v-if="nodeId !== 'local'" class="text-xs text-primary mr-1 px-2 py-0.5 rounded-full bg-primary/10">
           {{ currentNodeName }}
         </span>
         <template v-for="(c, i) in crumbs" :key="c.path">
           <span v-if="i" class="text-muted-foreground">/</span>
           <button
             type="button"
-            class="cursor-pointer rounded px-1 py-0.5 font-mono transition-colors hover:bg-accent/60"
+            class="font-mono px-1 py-0.5 rounded cursor-pointer transition-colors hover:bg-accent/60"
             :class="i === crumbs.length - 1 ? 'text-foreground font-medium' : 'text-muted-foreground'"
             @click="load(c.path)"
           >
             {{ c.name }}
           </button>
         </template>
-        <span class="ml-auto text-xs text-muted-foreground">{{ $t('files.list.totalItems', { n: entries.length }) }}</span>
+        <span class="text-xs text-muted-foreground ml-auto">{{ $t('files.list.totalItems', { n: entries.length }) }}</span>
       </div>
 
       <!-- M38：收藏栏 -->
-      <div v-if="favorites.length" class="mb-3 flex flex-wrap items-center gap-1.5">
+      <div v-if="favorites.length" class="px-3 pb-2 flex shrink-0 flex-wrap gap-1.5 items-center">
         <FaIcon name="i-lucide:star" class="text-xs text-amber-500" />
         <span
           v-for="f in favorites" :key="f.id"
-          class="group inline-flex cursor-pointer items-center gap-1 rounded-full border bg-muted/30 px-2 py-0.5 text-xs transition-colors hover:bg-accent/60"
+          class="group text-xs px-2 py-0.5 border rounded-full bg-muted/30 inline-flex gap-1 cursor-pointer transition-colors items-center hover:bg-accent/60"
           :title="f.path"
           @click="load(f.path)"
         >
@@ -999,28 +1012,38 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <div v-if="errorMsg" class="mb-3 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950/30">
+      <div v-if="errorMsg" class="text-sm text-red-600 mb-3 p-3 border border-red-300 rounded-md bg-red-50 dark:bg-red-950/30">
         {{ errorMsg }}
       </div>
 
       <!-- 文件表格 -->
-      <div class="overflow-x-auto rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+      <YdTableFrame>
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="w-10 px-3 py-2">
+              <th class="px-3 py-2 w-10">
                 <input type="checkbox" :checked="allSelected" @change="toggleAll">
               </th>
-              <th class="px-3 py-2">{{ $t('common.name') }}</th>
-              <th class="hidden w-40 px-3 py-2 md:table-cell">{{ $t('common.size') }}</th>
-              <th class="hidden w-56 px-3 py-2 lg:table-cell">{{ $t('files.list.ownerPerm') }}</th>
-              <th class="hidden w-44 px-3 py-2 sm:table-cell">{{ $t('files.list.modifiedAt') }}</th>
-              <th class="w-48 max-md:w-30 px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+              <th class="px-3 py-2">
+                {{ $t('common.name') }}
+              </th>
+              <th class="px-3 py-2 w-40 hidden md:table-cell">
+                {{ $t('common.size') }}
+              </th>
+              <th class="px-3 py-2 w-56 hidden lg:table-cell">
+                {{ $t('files.list.ownerPerm') }}
+              </th>
+              <th class="px-3 py-2 w-44 hidden sm:table-cell">
+                {{ $t('files.list.modifiedAt') }}
+              </th>
+              <th class="px-3 py-2 text-right w-48 max-md:w-30">
+                {{ $t('common.operation') }}
+              </th>
             </tr>
           </thead>
           <tbody @dragstart="onRowDragStart">
             <tr v-if="loading">
-              <td colspan="6" class="px-3 py-10 text-center text-muted-foreground">
+              <td colspan="6" class="text-muted-foreground px-3 py-10 text-center">
                 {{ $t('common.loading') }}
               </td>
             </tr>
@@ -1028,7 +1051,7 @@ onBeforeUnmount(() => {
               <td colspan="6" class="px-3 py-1">
                 <button
                   type="button"
-                  class="flex w-full cursor-pointer items-center gap-2 rounded px-1 py-1.5 hover:bg-accent/50"
+                  class="px-1 py-1.5 rounded flex gap-2 w-full cursor-pointer items-center hover:bg-accent/50"
                   @click="load(crumbs.length > 2 ? crumbs[crumbs.length - 2].path : '/')"
                 >
                   <YdMorphIcon name="corner-left-up" :size="16" class="text-muted-foreground" />
@@ -1044,83 +1067,83 @@ onBeforeUnmount(() => {
                 :class="selected.has(e.path) ? 'bg-primary/5' : ''"
                 draggable="true"
               >
-              <td class="px-3 py-1.5">
-                <input type="checkbox" :checked="selected.has(e.path)" @change="toggleSelect(e)">
-              </td>
-              <td class="max-w-0 px-3 py-1.5">
-                <button type="button" class="flex w-full cursor-pointer items-center gap-2" :title="e.path" @click="open(e)">
-                  <YdMorphIcon
-                    :name="e.isDir ? 'folder' : 'file'"
-                    :size="16"
-                    :class="e.isDir ? 'text-amber-500' : 'text-muted-foreground'"
-                  />
-                  <span class="truncate font-mono text-[13px]">{{ e.name }}</span>
-                  <span v-if="e.target" class="truncate text-xs text-muted-foreground" :title="e.target">→ {{ e.target }}</span>
-                </button>
-              </td>
-              <td class="hidden px-3 py-1.5 text-xs tabular-nums text-muted-foreground md:table-cell">
-                {{ e.isDir ? '—' : fmtBytes(e.size) }}
-              </td>
-              <td class="hidden px-3 py-1.5 text-xs text-muted-foreground lg:table-cell">
-                {{ e.owner }}:{{ e.group }} · {{ e.modeOct }}
-              </td>
-              <td class="hidden px-3 py-1.5 text-xs tabular-nums text-muted-foreground sm:table-cell">
-                {{ fmtTime(e.modTime) }}
-              </td>
-              <td class="px-3 py-1.5 text-right">
-                <div class="inline-flex items-center gap-0.5">
-                  <FaButton v-if="!e.isDir" variant="ghost" size="icon-sm" :title="$t('common.edit')" @click="openEditor(e)">
-                    <FaIcon name="i-lucide:pen-line" class="text-sm" />
-                  </FaButton>
-                  <FaButton v-if="!e.isDir && previewKind(e.name)" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.preview')" @click="openPreview(e)">
-                    <FaIcon name="i-lucide:eye" class="text-sm" />
-                  </FaButton>
-                  <FaButton
-                    variant="ghost" size="icon-sm" class="max-md:hidden" :class="favOf(e.path) ? 'text-amber-500!' : ''"
-                    :title="favOf(e.path) ? $t('files.list.unfav') : $t('files.fav')" @click="toggleFav(e)"
-                  >
-                    <FaIcon name="i-lucide:star" class="text-sm" />
-                  </FaButton>
-                  <FaButton v-if="!e.isDir" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.shared')" @click="quickShare(e)">
-                    <FaIcon name="i-lucide:share-2" class="text-sm" />
-                  </FaButton>
-                  <FaButton v-if="!e.isDir" variant="ghost" size="icon-sm" :title="$t('common.download')" @click="openDownload(e)">
-                    <FaIcon name="i-lucide:download" class="text-sm" />
-                  </FaButton>
-                  <FaButton variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.common.permissions')" @click="openChmod([e.path], [e])">
-                    <FaIcon name="i-lucide:lock" class="text-sm" />
-                  </FaButton>
-                  <FaButton v-if="e.isDir && embed" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.list.openInNewWindow')" @click="openDirInNewWindow(e)">
-                    <FaIcon name="i-lucide:app-window" class="text-sm" />
-                  </FaButton>
-                  <FaButton variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.list.compress')" @click="openCompress([e.path])">
-                    <FaIcon name="i-lucide:package" class="text-sm" />
-                  </FaButton>
-                  <FaButton v-if="isArchive(e)" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.list.decompress')" @click="openDecompress(e)">
-                    <FaIcon name="i-lucide:package-open" class="text-sm" />
-                  </FaButton>
-                  <FaButton variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.common.rename')" @click="openRename(e)">
-                    <FaIcon name="i-lucide:text-cursor-input" class="text-sm" />
-                  </FaButton>
-                  <!-- 移动端收纳：低频操作进「更多」（桌面平铺按钮不变） -->
-                  <FaDropdown :items="rowMenuItems(e)">
-                    <FaButton variant="ghost" size="icon-sm" class="md:hidden!" :title="$t('files.more')">
-                      <FaIcon name="i-lucide:ellipsis" class="text-sm" />
+                <td class="px-3 py-1.5">
+                  <input type="checkbox" :checked="selected.has(e.path)" @change="toggleSelect(e)">
+                </td>
+                <td class="px-3 py-1.5 max-w-0">
+                  <button type="button" class="flex gap-2 w-full cursor-pointer items-center" :title="e.path" @click="open(e)">
+                    <YdMorphIcon
+                      :name="e.isDir ? 'folder' : 'file'"
+                      :size="16"
+                      :class="e.isDir ? 'text-amber-500' : 'text-muted-foreground'"
+                    />
+                    <span class="text-[13px] font-mono truncate">{{ e.name }}</span>
+                    <span v-if="e.target" class="text-xs text-muted-foreground truncate" :title="e.target">→ {{ e.target }}</span>
+                  </button>
+                </td>
+                <td class="text-xs text-muted-foreground px-3 py-1.5 hidden tabular-nums md:table-cell">
+                  {{ e.isDir ? '—' : fmtBytes(e.size) }}
+                </td>
+                <td class="text-xs text-muted-foreground px-3 py-1.5 hidden lg:table-cell">
+                  {{ e.owner }}:{{ e.group }} · {{ e.modeOct }}
+                </td>
+                <td class="text-xs text-muted-foreground px-3 py-1.5 hidden tabular-nums sm:table-cell">
+                  {{ fmtTime(e.modTime) }}
+                </td>
+                <td class="px-3 py-1.5 text-right">
+                  <div class="inline-flex gap-0.5 items-center">
+                    <FaButton v-if="!e.isDir" variant="ghost" size="icon-sm" :title="$t('common.edit')" @click="openEditor(e)">
+                      <FaIcon name="i-lucide:pen-line" class="text-sm" />
                     </FaButton>
-                  </FaDropdown>
-                </div>
-              </td>
+                    <FaButton v-if="!e.isDir && previewKind(e.name)" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.preview')" @click="openPreview(e)">
+                      <FaIcon name="i-lucide:eye" class="text-sm" />
+                    </FaButton>
+                    <FaButton
+                      variant="ghost" size="icon-sm" class="max-md:hidden" :class="favOf(e.path) ? 'text-amber-500!' : ''"
+                      :title="favOf(e.path) ? $t('files.list.unfav') : $t('files.fav')" @click="toggleFav(e)"
+                    >
+                      <FaIcon name="i-lucide:star" class="text-sm" />
+                    </FaButton>
+                    <FaButton v-if="!e.isDir" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.shared')" @click="quickShare(e)">
+                      <FaIcon name="i-lucide:share-2" class="text-sm" />
+                    </FaButton>
+                    <FaButton v-if="!e.isDir" variant="ghost" size="icon-sm" :title="$t('common.download')" @click="openDownload(e)">
+                      <FaIcon name="i-lucide:download" class="text-sm" />
+                    </FaButton>
+                    <FaButton variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.common.permissions')" @click="openChmod([e.path], [e])">
+                      <FaIcon name="i-lucide:lock" class="text-sm" />
+                    </FaButton>
+                    <FaButton v-if="e.isDir && embed" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.list.openInNewWindow')" @click="openDirInNewWindow(e)">
+                      <FaIcon name="i-lucide:app-window" class="text-sm" />
+                    </FaButton>
+                    <FaButton variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.list.compress')" @click="openCompress([e.path])">
+                      <FaIcon name="i-lucide:package" class="text-sm" />
+                    </FaButton>
+                    <FaButton v-if="isArchive(e)" variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.list.decompress')" @click="openDecompress(e)">
+                      <FaIcon name="i-lucide:package-open" class="text-sm" />
+                    </FaButton>
+                    <FaButton variant="ghost" size="icon-sm" class="max-md:hidden" :title="$t('files.common.rename')" @click="openRename(e)">
+                      <FaIcon name="i-lucide:text-cursor-input" class="text-sm" />
+                    </FaButton>
+                    <!-- 移动端收纳：低频操作进「更多」（桌面平铺按钮不变） -->
+                    <FaDropdown :items="rowMenuItems(e)">
+                      <FaButton variant="ghost" size="icon-sm" class="md:hidden!" :title="$t('files.more')">
+                        <FaIcon name="i-lucide:ellipsis" class="text-sm" />
+                      </FaButton>
+                    </FaDropdown>
+                  </div>
+                </td>
               </tr>
             </FaContextMenu>
             <tr v-if="!loading && !entries.length && (!cwd || cwd === '/')">
-              <td colspan="6" class="px-3 py-10 text-center text-muted-foreground">
+              <td colspan="6" class="text-muted-foreground px-3 py-10 text-center">
                 {{ $t('files.common.emptyDir') }}
               </td>
             </tr>
           </tbody>
         </table>
-      </div>
-    </FaPageMain>
+      </YdTableFrame>
+    </YdTablePage>
 
     <!-- 新建目录 -->
     <FaModal v-model="mkdirVisible" :title="$t('files.common.newDir')" :destroy-on-close="true">
@@ -1152,32 +1175,52 @@ onBeforeUnmount(() => {
 
     <!-- M38：回收站 -->
     <FaModal v-model="trashVisible" :title="$t('files.trash')" class="max-w-3xl!" :destroy-on-close="true">
-      <div class="mb-2 flex items-center gap-2">
+      <div class="mb-2 flex gap-2 items-center">
         <span class="text-xs text-muted-foreground">{{ $t('files.dialogs.trashHint') }}</span>
-        <FaButton variant="outline" size="sm" class="ml-auto text-red-500!" :disabled="!trashItems.length" @click="trashClear">{{ $t('common.clear') }}</FaButton>
+        <FaButton variant="outline" size="sm" class="ml-auto text-red-500!" :disabled="!trashItems.length" @click="trashClear">
+          {{ $t('common.clear') }}
+        </FaButton>
       </div>
-      <div class="max-h-96 overflow-auto rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+      <div class="border rounded-lg max-h-96 overflow-auto">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-3 py-2">{{ $t('files.dialogs.originalPath') }}</th>
-              <th class="hidden w-44 px-3 py-2 md:table-cell">{{ $t('files.dialogs.deletedAt') }}</th>
-              <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+              <th class="px-3 py-2">
+                {{ $t('files.dialogs.originalPath') }}
+              </th>
+              <th class="px-3 py-2 w-44 hidden md:table-cell">
+                {{ $t('files.dialogs.deletedAt') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('common.operation') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="trashLoading && !trashItems.length">
-              <td colspan="3" class="px-3 py-8 text-center text-muted-foreground">{{ $t('common.loading') }}</td>
+              <td colspan="3" class="text-muted-foreground px-3 py-8 text-center">
+                {{ $t('common.loading') }}
+              </td>
             </tr>
             <tr v-else-if="!trashItems.length">
-              <td colspan="3" class="px-3 py-8 text-center text-muted-foreground">{{ $t('files.dialogs.trashEmpty') }}</td>
+              <td colspan="3" class="text-muted-foreground px-3 py-8 text-center">
+                {{ $t('files.dialogs.trashEmpty') }}
+              </td>
             </tr>
             <tr v-for="t in trashItems" :key="t.name" class="border-t hover:bg-accent/30">
-              <td class="px-3 py-2 font-mono text-xs break-all">{{ t.original }}</td>
-              <td class="hidden px-3 py-2 text-xs tabular-nums text-muted-foreground md:table-cell">{{ new Date(t.trashedAt).toLocaleString('zh-CN', { hour12: false }) }}</td>
+              <td class="text-xs font-mono px-3 py-2 break-all">
+                {{ t.original }}
+              </td>
+              <td class="text-xs text-muted-foreground px-3 py-2 hidden tabular-nums md:table-cell">
+                {{ new Date(t.trashedAt).toLocaleString('zh-CN', { hour12: false }) }}
+              </td>
               <td class="px-3 py-2 text-right">
-                <FaButton variant="ghost" size="sm" @click="trashRestore(t.name)">{{ $t('files.dialogs.restore') }}</FaButton>
-                <FaButton variant="ghost" size="sm" class="text-red-500!" @click="trashPurge(t.name)">{{ $t('files.dialogs.purge') }}</FaButton>
+                <FaButton variant="ghost" size="sm" @click="trashRestore(t.name)">
+                  {{ $t('files.dialogs.restore') }}
+                </FaButton>
+                <FaButton variant="ghost" size="sm" class="text-red-500!" @click="trashPurge(t.name)">
+                  {{ $t('files.dialogs.purge') }}
+                </FaButton>
               </td>
             </tr>
           </tbody>
@@ -1188,7 +1231,7 @@ onBeforeUnmount(() => {
     <!-- M38：分享管理 -->
     <FaModal v-model="shareVisible" :title="$t('files.dialogs.shareTitle')" class="max-w-2xl!" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex flex-wrap items-end gap-2">
+        <div class="flex flex-wrap gap-2 items-end">
           <label class="flex-1 space-y-1">
             <span class="text-xs text-muted-foreground">{{ $t('files.dialogs.filePath') }}</span>
             <FaInput v-model="shareForm.path" placeholder="/path/to/file" class="w-full" />
@@ -1197,40 +1240,62 @@ onBeforeUnmount(() => {
             <span class="text-xs text-muted-foreground">{{ $t('files.dialogs.validDays') }}</span>
             <FaInput v-model="shareForm.days" type="number" class="w-full" />
           </label>
-          <FaButton size="sm" @click="createShare">{{ $t('files.dialogs.createShare') }}</FaButton>
+          <FaButton size="sm" @click="createShare">
+            {{ $t('files.dialogs.createShare') }}
+          </FaButton>
         </div>
-        <div v-if="lastShareLink" class="flex items-center gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-2">
-          <span class="flex-1 truncate font-mono text-xs">{{ lastShareLink }}</span>
-          <FaButton variant="outline" size="sm" @click="copyShareLink(lastShareLink)">{{ $t('common.copy') }}</FaButton>
+        <div v-if="lastShareLink" class="p-2 border border-emerald-500/40 rounded-md bg-emerald-500/5 flex gap-2 items-center">
+          <span class="text-xs font-mono flex-1 truncate">{{ lastShareLink }}</span>
+          <FaButton variant="outline" size="sm" @click="copyShareLink(lastShareLink)">
+            {{ $t('common.copy') }}
+          </FaButton>
         </div>
-        <div class="rounded-lg border">
-          <table class="w-full text-sm">
-            <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+        <div class="border rounded-lg">
+          <table class="text-sm w-full">
+            <thead class="text-xs text-muted-foreground text-left bg-muted/50">
               <tr>
-                <th class="px-3 py-2">{{ $t('files.dialogs.shareFile') }}</th>
-                <th class="hidden w-40 px-3 py-2 md:table-cell">{{ $t('files.dialogs.expireAt') }}</th>
-                <th class="w-16 px-3 py-2">{{ $t('common.status') }}</th>
-                <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
+                <th class="px-3 py-2">
+                  {{ $t('files.dialogs.shareFile') }}
+                </th>
+                <th class="px-3 py-2 w-40 hidden md:table-cell">
+                  {{ $t('files.dialogs.expireAt') }}
+                </th>
+                <th class="px-3 py-2 w-16">
+                  {{ $t('common.status') }}
+                </th>
+                <th class="px-3 py-2 text-right">
+                  {{ $t('common.operation') }}
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!shares.length">
-                <td colspan="4" class="px-3 py-6 text-center text-muted-foreground">{{ $t('files.dialogs.noShares') }}</td>
+                <td colspan="4" class="text-muted-foreground px-3 py-6 text-center">
+                  {{ $t('files.dialogs.noShares') }}
+                </td>
               </tr>
               <tr v-for="sh in shares" :key="sh.id" class="border-t hover:bg-accent/30">
-                <td class="max-w-0 truncate px-3 py-2 font-mono text-xs" :title="sh.path">{{ sh.path }}</td>
-                <td class="hidden px-3 py-2 text-xs tabular-nums text-muted-foreground md:table-cell">{{ sh.expireAt ? new Date(sh.expireAt).toLocaleString('zh-CN', { hour12: false }) : $t('files.dialogs.forever') }}</td>
+                <td class="text-xs font-mono px-3 py-2 max-w-0 truncate" :title="sh.path">
+                  {{ sh.path }}
+                </td>
+                <td class="text-xs text-muted-foreground px-3 py-2 hidden tabular-nums md:table-cell">
+                  {{ sh.expireAt ? new Date(sh.expireAt).toLocaleString('zh-CN', { hour12: false }) : $t('files.dialogs.forever') }}
+                </td>
                 <td class="px-3 py-2">
-                  <span class="rounded-full px-2 py-0.5 text-xs" :class="sh.valid ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">{{ sh.valid ? $t('files.dialogs.valid') : $t('files.dialogs.invalid') }}</span>
+                  <span class="text-xs px-2 py-0.5 rounded-full" :class="sh.valid ? 'bg-emerald-500/10 text-emerald-600' : 'bg-muted text-muted-foreground'">{{ sh.valid ? $t('files.dialogs.valid') : $t('files.dialogs.invalid') }}</span>
                 </td>
                 <td class="px-3 py-2 text-right">
-                  <FaButton variant="ghost" size="sm" class="text-red-500!" @click="revokeShare(sh.id)">{{ $t('files.dialogs.revoke') }}</FaButton>
+                  <FaButton variant="ghost" size="sm" class="text-red-500!" @click="revokeShare(sh.id)">
+                    {{ $t('files.dialogs.revoke') }}
+                  </FaButton>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="text-xs text-muted-foreground">{{ $t('files.dialogs.shareHint') }}</p>
+        <p class="text-xs text-muted-foreground">
+          {{ $t('files.dialogs.shareHint') }}
+        </p>
       </div>
     </FaModal>
 
@@ -1247,23 +1312,31 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="remoteVisible = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton :loading="remoteBusy" @click="doRemoteDownload">{{ $t('files.dialogs.startDownload') }}</FaButton>
+        <FaButton variant="outline" @click="remoteVisible = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="remoteBusy" @click="doRemoteDownload">
+          {{ $t('files.dialogs.startDownload') }}
+        </FaButton>
       </template>
     </FaModal>
 
     <!-- M38：预览 -->
     <FaModal v-model="previewVisible" :title="previewEntry?.name || $t('files.preview')" class="max-w-4xl!" :destroy-on-close="true">
-      <div class="flex max-h-[70vh] items-center justify-center overflow-auto rounded-lg bg-black/5 p-2 dark:bg-black/30">
-        <img v-if="previewKind(previewEntry?.name || '') === 'image'" :src="downloadURL(previewEntry!)" class="max-h-[65vh] max-w-full rounded object-contain" :alt="previewEntry?.name">
-        <video v-else-if="previewKind(previewEntry?.name || '') === 'video'" :src="downloadURL(previewEntry!)" controls class="max-h-[65vh] max-w-full rounded" />
-        <audio v-else-if="previewKind(previewEntry?.name || '') === 'audio'" :src="downloadURL(previewEntry!)" controls class="w-96 max-w-full" />
-        <iframe v-else-if="previewKind(previewEntry?.name || '') === 'pdf'" :src="downloadURL(previewEntry!)" class="h-[65vh] w-full rounded border-0" />
-        <span v-else class="p-8 text-sm text-muted-foreground">{{ $t('files.dialogs.unsupportedPreview') }}</span>
+      <div class="p-2 rounded-lg bg-black/5 flex max-h-[70vh] items-center justify-center overflow-auto dark:bg-black/30">
+        <img v-if="previewKind(previewEntry?.name || '') === 'image'" :src="downloadURL(previewEntry!)" class="rounded max-h-[65vh] max-w-full object-contain" :alt="previewEntry?.name">
+        <video v-else-if="previewKind(previewEntry?.name || '') === 'video'" :src="downloadURL(previewEntry!)" controls class="rounded max-h-[65vh] max-w-full" />
+        <audio v-else-if="previewKind(previewEntry?.name || '') === 'audio'" :src="downloadURL(previewEntry!)" controls class="max-w-full w-96" />
+        <iframe v-else-if="previewKind(previewEntry?.name || '') === 'pdf'" :src="downloadURL(previewEntry!)" class="border-0 rounded h-[65vh] w-full" />
+        <span v-else class="text-sm text-muted-foreground p-8">{{ $t('files.dialogs.unsupportedPreview') }}</span>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="openDownload(previewEntry!)">{{ $t('common.download') }}</FaButton>
-        <FaButton @click="previewVisible = false">{{ $t('common.close') }}</FaButton>
+        <FaButton variant="outline" @click="openDownload(previewEntry!)">
+          {{ $t('common.download') }}
+        </FaButton>
+        <FaButton @click="previewVisible = false">
+          {{ $t('common.close') }}
+        </FaButton>
       </template>
     </FaModal>
 
@@ -1278,14 +1351,14 @@ onBeforeUnmount(() => {
 
     <!-- 批量移动/复制：执行确认 -->
     <FaModal v-model="batchTransfer.visible" :title="batchTransfer.mode === 'move' ? $t('files.dialogs.batchConfirmMove') : $t('files.dialogs.batchConfirmCopy')" :destroy-on-close="true">
-      <div class="space-y-3 text-sm">
+      <div class="text-sm space-y-3">
         <div>
           {{ $t(batchTransfer.mode === 'move' ? 'files.dialogs.batchMoveLabel' : 'files.dialogs.batchCopyLabel') }} <span class="font-medium">{{ selected.size }}</span> {{ $t('files.dialogs.itemsTo') }}
-          <div class="mt-1 rounded-md bg-muted/50 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
+          <div class="text-xs text-muted-foreground font-mono mt-1 px-2.5 py-1.5 rounded-md bg-muted/50">
             {{ batchTransfer.target }}
           </div>
         </div>
-        <label class="flex cursor-pointer items-center gap-2">
+        <label class="flex gap-2 cursor-pointer items-center">
           <input v-model="batchTransfer.overwrite" type="checkbox">
           <span>{{ $t('files.dialogs.overwriteHint') }}</span>
         </label>
@@ -1302,8 +1375,8 @@ onBeforeUnmount(() => {
 
     <!-- 压缩（单项/批量共用） -->
     <FaModal v-model="compressVisible" :title="compressSrcs.length > 1 ? $t('files.dialogs.compressTitleMulti', { n: compressSrcs.length }) : $t('files.dialogs.compressTitle')" :destroy-on-close="true">
-      <div class="space-y-2 text-sm">
-        <div class="truncate text-xs text-muted-foreground" :title="compressSrcs.join('\n')">
+      <div class="text-sm space-y-2">
+        <div class="text-xs text-muted-foreground truncate" :title="compressSrcs.join('\n')">
           {{ compressSrcs.length > 1 ? $t('files.dialogs.selectedN', { n: compressSrcs.length }) : compressSrcs[0] }}
         </div>
         <FaInput v-model="compressDest" :placeholder="$t('files.dialogs.compressDestPlaceholder')" class="w-full" @keyup.enter="doCompress" />
@@ -1323,7 +1396,7 @@ onBeforeUnmount(() => {
 
     <!-- 解压 -->
     <FaModal v-model="decompressVisible" :title="$t('files.dialogs.decompressTitle')" :destroy-on-close="true">
-      <div class="space-y-2 text-sm">
+      <div class="text-sm space-y-2">
         <div class="text-xs text-muted-foreground">
           {{ decompressTarget?.path }}
         </div>
@@ -1346,18 +1419,18 @@ onBeforeUnmount(() => {
       class="max-w-2xl!"
       :destroy-on-close="true"
     >
-      <div class="max-h-80 overflow-auto rounded-md border">
+      <div class="border rounded-md max-h-80 overflow-auto">
         <button
           v-for="e in searchResults"
           :key="e.path"
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2 border-b px-3 py-2 text-left text-sm transition-colors last:border-b-0 hover:bg-accent/50"
+          class="text-sm px-3 py-2 text-left border-b flex gap-2 w-full cursor-pointer transition-colors items-center last:border-b-0 hover:bg-accent/50"
           @click="e.isDir ? load(e.path) : load(e.path.slice(0, e.path.lastIndexOf('/')) || '/')"
         >
           <YdMorphIcon :name="e.isDir ? 'folder' : 'file'" :size="15" :class="e.isDir ? 'text-amber-500' : 'text-muted-foreground'" />
-          <span class="truncate font-mono text-xs">{{ e.path }}</span>
+          <span class="text-xs font-mono truncate">{{ e.path }}</span>
         </button>
-        <div v-if="!searchResults.length" class="px-3 py-8 text-center text-sm text-muted-foreground">
+        <div v-if="!searchResults.length" class="text-sm text-muted-foreground px-3 py-8 text-center">
           {{ $t('files.dialogs.noResults') }}
         </div>
       </div>
@@ -1387,15 +1460,21 @@ onBeforeUnmount(() => {
           <span class="text-xs text-muted-foreground">{{ $t('files.list.targetDir') }}</span>
           <FaInput v-model="crossForm.dstDir" class="w-full" placeholder="/opt/data" />
         </label>
-        <label class="flex items-center gap-2 text-xs text-muted-foreground">
-          <input v-model="crossForm.overwrite" type="checkbox" class="accent-(--primary)">
+        <label class="text-xs text-muted-foreground flex gap-2 items-center">
+          <input v-model="crossForm.overwrite" type="checkbox" class="accent---primary">
           {{ $t('files.list.overwriteExisting') }}
         </label>
-        <p class="text-[11px] text-muted-foreground">{{ $t('files.list.crossHint') }}</p>
+        <p class="text-[11px] text-muted-foreground">
+          {{ $t('files.list.crossHint') }}
+        </p>
       </div>
       <template #footer>
-        <FaButton variant="outline" @click="crossVisible = false">{{ $t('common.cancel') }}</FaButton>
-        <FaButton :loading="crossing" @click="doCopyAcross">{{ $t('common.start') }}</FaButton>
+        <FaButton variant="outline" @click="crossVisible = false">
+          {{ $t('common.cancel') }}
+        </FaButton>
+        <FaButton :loading="crossing" @click="doCopyAcross">
+          {{ $t('common.start') }}
+        </FaButton>
       </template>
     </FaModal>
 

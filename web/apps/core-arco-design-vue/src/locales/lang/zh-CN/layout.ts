@@ -1,5 +1,6 @@
 // 布局层（顶栏/页签/弹窗组件）文案
 export default {
+  workspaceShortcuts: '工作区快捷入口',
   app: {
     taskFailed: '任务失败',
     taskCanceled: '任务已取消',

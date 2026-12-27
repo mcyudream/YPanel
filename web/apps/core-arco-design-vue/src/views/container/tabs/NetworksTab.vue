@@ -64,75 +64,88 @@ function remove(n: DockerNetwork) {
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
-  <div>
-    <div class="mb-3 flex flex-wrap items-center gap-2">
-      <YdDockerNodeSelect />
-      <FaButton class="ml-auto" size="sm" @click="visible = true">
-        <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('container.networks.create') }}
-      </FaButton>
-      <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
-        <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
-      </FaButton>
-    </div>
-
-    <div class="overflow-x-auto rounded-lg border">
-      <table class="w-full text-sm">
-        <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
-          <tr>
-            <th class="px-3 py-2">{{ $t('common.name') }}</th>
-            <th class="px-3 py-2">{{ $t('container.common.driver') }}</th>
-            <th class="hidden px-3 py-2 md:table-cell">{{ $t('container.networks.subnet') }}</th>
-            <th class="hidden px-3 py-2 lg:table-cell">ID</th>
-            <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="loading && !networks.length">
-            <td colspan="5" class="px-3 py-10 text-center text-muted-foreground">
-              {{ $t('common.loading') }}
-            </td>
-          </tr>
-          <tr v-for="n in paged" :key="n.id" class="border-t transition-colors hover:bg-accent/30">
-            <td class="px-3 py-1.5">
-              <div class="flex items-center gap-2">
-                <FaIcon name="i-lucide:network" class="text-sm text-primary opacity-60" />
-                <span class="font-mono text-[13px]">{{ n.name }}</span>
-              </div>
-            </td>
-            <td class="px-3 py-1.5 text-xs">
-              {{ n.driver }}
-            </td>
-            <td class="hidden px-3 py-1.5 font-mono text-xs text-muted-foreground md:table-cell">
-              {{ n.subnet || '—' }}
-            </td>
-            <td class="hidden px-3 py-1.5 font-mono text-xs text-muted-foreground lg:table-cell">
-              {{ n.id.slice(0, 12) }}
-            </td>
-            <td class="px-3 py-1.5 text-right">
-              <FaButton
-                variant="outline" size="sm"
-                :disabled="n.name === 'bridge' || n.name === 'host' || n.name === 'none'"
-                @click="remove(n)"
-              >
-                {{ $t('common.delete') }}
-              </FaButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <FaPagination v-model:page="page" v-model:size="size" :total="networks.length" class="mt-3" />
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <YdDockerNodeSelect />
+        <template #actions>
+          <FaButton size="sm" @click="visible = true">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('container.networks.create') }}
+          </FaButton>
+          <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
+            <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <YdTableFrame :scroll-key="page">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
+            <tr>
+              <th class="px-3 py-2">
+                {{ $t('common.name') }}
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('container.common.driver') }}
+              </th>
+              <th class="px-3 py-2 hidden md:table-cell">
+                {{ $t('container.networks.subnet') }}
+              </th>
+              <th class="px-3 py-2 hidden lg:table-cell">
+                ID
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('common.operation') }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="loading && !networks.length">
+              <td colspan="5" class="text-muted-foreground px-3 py-10 text-center">
+                {{ $t('common.loading') }}
+              </td>
+            </tr>
+            <tr v-for="n in paged" :key="n.id" class="border-t transition-colors hover:bg-accent/30">
+              <td class="px-3 py-1.5">
+                <div class="flex gap-2 items-center">
+                  <FaIcon name="i-lucide:network" class="text-sm text-primary opacity-60" />
+                  <span class="text-[13px] font-mono">{{ n.name }}</span>
+                </div>
+              </td>
+              <td class="text-xs px-3 py-1.5">
+                {{ n.driver }}
+              </td>
+              <td class="text-xs text-muted-foreground font-mono px-3 py-1.5 hidden md:table-cell">
+                {{ n.subnet || '—' }}
+              </td>
+              <td class="text-xs text-muted-foreground font-mono px-3 py-1.5 hidden lg:table-cell">
+                {{ n.id.slice(0, 12) }}
+              </td>
+              <td class="px-3 py-1.5 text-right">
+                <FaButton
+                  variant="outline" size="sm"
+                  :disabled="n.name === 'bridge' || n.name === 'host' || n.name === 'none'"
+                  @click="remove(n)"
+                >
+                  {{ $t('common.delete') }}
+                </FaButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <template #footer>
+          <FaPagination v-model:page="page" v-model:size="size" :total="networks.length" />
+        </template>
+      </YdTableFrame>
+    </YdTablePage>
 
     <FaModal v-model="visible" :title="$t('container.networks.create')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('common.name') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('common.name') }}</span>
           <FaInput v-model="form.name" :placeholder="$t('container.networks.namePlaceholder')" class="flex-1" />
         </div>
-        <div class="flex items-center gap-3">
-          <span class="w-20 shrink-0 text-sm text-muted-foreground">{{ $t('container.common.driver') }}</span>
+        <div class="flex gap-3 items-center">
+          <span class="text-sm text-muted-foreground shrink-0 w-20">{{ $t('container.common.driver') }}</span>
           <YdSelect v-model="form.driver" button-class="flex-1" :options="['bridge', 'host', 'overlay']" />
         </div>
       </div>
@@ -145,7 +158,5 @@ function remove(n: DockerNetwork) {
         </FaButton>
       </template>
     </FaModal>
-  </div>
-    </FaPageMain>
   </div>
 </template>

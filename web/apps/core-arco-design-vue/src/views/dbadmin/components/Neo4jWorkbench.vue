@@ -3,11 +3,12 @@ import type { DbQueryResult } from '@/api/modules/dbadmin'
 // M68 Neo4j 图工作台：标签/关系侧栏 + 节点分页浏览（表格）+ Cypher 控制台 + 节点编辑 + 索引/约束。
 import apiDBA from '@/api/modules/dbadmin'
 import { i18n } from '@/locales'
+import { useDbConfirmation } from '../composables/useDbConfirmation'
 import DataGrid from './DataGrid.vue'
 
 const props = defineProps<{ instanceId: number, db: string }>()
 const toast = useFaToast()
-const modal = useFaModal()
+const confirm = useDbConfirmation()
 const t = i18n.global.t
 const mode = ref<'nodes' | 'cypher'>('nodes')
 
@@ -196,10 +197,7 @@ async function doCreate() {
 }
 
 async function doDelete(row: Record<string, any>, detach = true) {
-  const ok = await modal.confirm({
-    title: t('dbadmin.neo4j.deleteNode'),
-    content: t('dbadmin.neo4j.deleteNodeConfirm', { id: row._elementId ?? row._id }),
-  })
+  const ok = await confirm({ danger: true, title: t('dbadmin.neo4j.deleteNode'), content: t('dbadmin.neo4j.deleteNodeConfirm', { id: row._elementId ?? row._id }) })
   if (!ok) {
     return
   }
@@ -293,10 +291,7 @@ async function doIndexCreate() {
 }
 
 async function doIndexDrop(name: unknown) {
-  const ok = await modal.confirm({
-    title: t('common.delete'),
-    content: t('dbadmin.neo4j.deleteSchemaConfirm', { name: String(name) }),
-  })
+  const ok = await confirm({ danger: true, title: t('common.delete'), content: t('dbadmin.neo4j.deleteSchemaConfirm', { name: String(name) }) })
   if (!ok) {
     return
   }
@@ -312,15 +307,15 @@ async function doIndexDrop(name: unknown) {
 </script>
 
 <template>
-  <div class="neo4j-workbench flex flex-col gap-3 size-full min-h-0 min-w-0">
-    <div class="flex shrink-0 flex-wrap gap-2 items-center">
+  <div class="neo4j-workbench flex flex-1 flex-col min-h-0 min-w-0 overflow-auto">
+    <YdTableToolbar>
       <FaTabs
         v-model="mode" :list="[
           { label: $t('dbadmin.neo4j.nodes'), value: 'nodes' },
           { label: 'Cypher', value: 'cypher' },
         ]"
       />
-      <div class="ml-auto flex flex-wrap gap-2 items-center">
+      <template #actions>
         <FaButton variant="outline" size="sm" @click="openSchema('indexes')">
           {{ $t('dbadmin.meta.indexes') }}
         </FaButton>
@@ -330,11 +325,11 @@ async function doIndexDrop(name: unknown) {
         <FaButton v-if="mode === 'nodes'" size="sm" @click="createLabel = activeLabel; createProps = '{}'; createOpen = true">
           <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.neo4j.createNode') }}
         </FaButton>
-      </div>
-    </div>
+      </template>
+    </YdTableToolbar>
 
-    <div v-if="mode === 'nodes'" class="neo4j-nodes flex-1 gap-3 grid min-h-0 min-w-0">
-      <div class="neo4j-labels p-2 border rounded-lg min-h-0 min-w-0 overflow-auto" :aria-busy="metaLoading">
+    <div v-if="mode === 'nodes'" class="neo4j-nodes flex-1 grid min-h-0 min-w-0">
+      <div class="neo4j-labels p-2 bg-muted/20 min-h-0 min-w-0 overflow-auto" :aria-busy="metaLoading">
         <div class="text-xs text-muted-foreground font-medium px-2 py-1">
           {{ $t('dbadmin.neo4j.labels') }}
         </div>
@@ -357,57 +352,55 @@ async function doIndexDrop(name: unknown) {
         </div>
       </div>
 
-      <div class="flex flex-col gap-2 min-h-0 min-w-0">
-        <div class="border rounded-lg flex-1 min-h-0 overflow-auto" :aria-busy="nodesLoading">
-          <table class="text-sm w-full">
-            <thead class="text-xs text-muted-foreground text-left bg-muted top-0 sticky">
-              <tr>
-                <th class="font-medium px-3 py-2">
-                  ID
-                </th>
-                <th v-for="key in propKeys" :key="key" class="font-medium px-3 py-2 whitespace-nowrap">
-                  {{ key }}
-                </th>
-                <th class="font-medium px-3 py-2 text-right">
-                  {{ $t('common.operation') }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="nodesLoading || !nodes.length">
-                <td :colspan="propKeys.length + 2" class="text-sm text-muted-foreground px-3 py-6 text-center">
-                  {{ $t(nodesLoading ? 'common.loading' : activeLabel ? 'dbadmin.neo4j.noNodes' : 'dbadmin.neo4j.selectLabel') }}
-                </td>
-              </tr>
-              <tr v-for="(row, i) in nodes" v-else :key="row._elementId || i" class="border-t hover:bg-accent/30">
-                <td class="text-xs text-muted-foreground font-mono px-3 py-2">
-                  {{ row._id }}
-                </td>
-                <td v-for="key in propKeys" :key="key" class="text-xs font-mono px-3 py-2 max-w-56 truncate" :title="cellOf(row, key)">
-                  {{ cellOf(row, key) }}
-                </td>
-                <td class="px-2 py-2 text-right">
-                  <div class="inline-flex gap-1">
-                    <FaButton variant="ghost" size="icon-sm" :aria-label="$t('common.edit')" :title="$t('common.edit')" @click="openEdit(row)">
-                      <FaIcon name="i-lucide:pencil" />
-                    </FaButton>
-                    <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :aria-label="$t('common.delete')" :title="$t('common.delete')" @click="doDelete(row)">
-                      <FaIcon name="i-lucide:trash-2" />
-                    </FaButton>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-if="activeLabel" class="text-xs text-muted-foreground flex flex-wrap gap-2 items-center justify-between">
-          <span>{{ $t('common.total', { n: nodesTotal }) }}</span>
-          <FaPagination v-if="nodesTotal > pageSize" v-model:page="page" :size="pageSize" :total="nodesTotal" layout="pager" class="max-w-full overflow-x-auto" />
-        </div>
-      </div>
+      <YdTableFrame :aria-busy="nodesLoading" :scroll-key="page">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-left">
+            <tr>
+              <th class="font-medium px-3 py-2">
+                ID
+              </th>
+              <th v-for="key in propKeys" :key="key" class="font-medium px-3 py-2 whitespace-nowrap">
+                {{ key }}
+              </th>
+              <th class="font-medium px-3 py-2 text-right">
+                {{ $t('common.operation') }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="nodesLoading || !nodes.length">
+              <td :colspan="propKeys.length + 2" class="text-sm text-muted-foreground px-3 py-6 text-center">
+                {{ $t(nodesLoading ? 'common.loading' : activeLabel ? 'dbadmin.neo4j.noNodes' : 'dbadmin.neo4j.selectLabel') }}
+              </td>
+            </tr>
+            <tr v-for="(row, i) in nodes" v-else :key="row._elementId || i" class="border-t hover:bg-accent/30">
+              <td class="text-xs text-muted-foreground font-mono px-3 py-2">
+                {{ row._id }}
+              </td>
+              <td v-for="key in propKeys" :key="key" class="text-xs font-mono px-3 py-2 max-w-56 truncate" :title="cellOf(row, key)">
+                {{ cellOf(row, key) }}
+              </td>
+              <td class="px-2 py-2 text-right">
+                <div class="inline-flex gap-1">
+                  <FaButton variant="ghost" size="icon-sm" :aria-label="$t('common.edit')" :title="$t('common.edit')" @click="openEdit(row)">
+                    <FaIcon name="i-lucide:pencil" />
+                  </FaButton>
+                  <FaButton variant="ghost" size="icon-sm" class="text-destructive!" :aria-label="$t('common.delete')" :title="$t('common.delete')" @click="doDelete(row)">
+                    <FaIcon name="i-lucide:trash-2" />
+                  </FaButton>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <template v-if="activeLabel" #footer>
+          <span class="text-xs text-muted-foreground">{{ $t('common.total', { n: nodesTotal }) }}</span>
+          <FaPagination v-if="nodesTotal > pageSize" v-model:page="page" :size="pageSize" :total="nodesTotal" layout="pager" />
+        </template>
+      </YdTableFrame>
     </div>
 
-    <div v-else class="flex flex-1 flex-col gap-2 min-h-0">
+    <div v-else class="flex flex-1 flex-col gap-2 min-h-0 overflow-auto">
       <FaTextarea v-model="cypher" rows="4" class="shrink-0 w-full" input-class="font-mono text-xs" aria-label="Cypher" spellcheck="false" @keydown.ctrl.enter.prevent="runCypher" />
       <div class="flex flex-wrap gap-2 items-center justify-between">
         <span class="text-xs text-muted-foreground">{{ $t('dbadmin.neo4j.cypherHint') }}</span>
@@ -416,7 +409,7 @@ async function doIndexDrop(name: unknown) {
         </FaButton>
       </div>
       <DataGrid
-        v-if="cypherResult" class="flex-1 min-h-36" :columns="cypherResult.columns" :rows="cypherResult.rows" :elapsed="cypherResult.elapsed" :loading="cypherRunning"
+        v-if="cypherResult" class="min-h-24" :columns="cypherResult.columns" :rows="cypherResult.rows" :elapsed="cypherResult.elapsed" :loading="cypherRunning"
       />
     </div>
 
@@ -555,7 +548,8 @@ async function doIndexDrop(name: unknown) {
 }
 
 .neo4j-nodes {
-  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1 0 10rem;
+  grid-template-rows: minmax(0, 30%) minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 

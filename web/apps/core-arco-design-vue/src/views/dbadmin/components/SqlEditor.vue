@@ -7,17 +7,19 @@ import { loadMonaco } from '@/utils/monacoLoader'
 // SQL 编辑器：monaco sql 高亮 + 表/字段补全 + Ctrl+Enter 执行。
 const props = defineProps<{
   readOnly?: boolean
-  initialValue?: string
 }>()
-
 const emit = defineEmits<{
   run: []
 }>()
+
+const sql = defineModel<string>({ default: '' })
 
 const model = shallowRef<Monaco.editor.ITextModel | null>(null)
 
 const hints = { tables: [] as string[], columns: [] as string[], views: [] as string[] }
 let provider: Monaco.IDisposable | undefined
+let textListener: Monaco.IDisposable | undefined
+let editor: Monaco.editor.IStandaloneCodeEditor | undefined
 let disposed = false
 
 async function init() {
@@ -25,7 +27,10 @@ async function init() {
   if (disposed) {
     return
   }
-  model.value = m.editor.createModel(props.initialValue ?? '', 'sql')
+  model.value = m.editor.createModel(sql.value, 'sql')
+  textListener = model.value.onDidChangeContent(() => {
+    sql.value = model.value?.getValue() ?? ''
+  })
   provider = m.languages.registerCompletionItemProvider('sql', {
     provideCompletionItems(editorModel, position) {
       if (editorModel !== model.value) {
@@ -62,7 +67,11 @@ function setHints(tables: string[], views: string[], columns: string[]) {
 }
 
 function onReady(ed: Monaco.editor.IStandaloneCodeEditor) {
+  editor = ed
   loadMonaco().then((m) => {
+    if (disposed) {
+      return
+    }
     ed.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => {
       emit('run')
     })
@@ -73,22 +82,27 @@ onMounted(() => {
   init()
 })
 
-function getValue() {
-  return model.value?.getValue() ?? ''
+function getQuery() {
+  const selection = editor?.getSelection()
+  return (selection && model.value?.getValueInRange(selection).trim()) || sql.value.trim()
 }
 
-function setValue(text: string) {
-  model.value?.setValue(text)
-}
+watch(sql, (text) => {
+  const current = model.value
+  if (current && current.getValue() !== text) {
+    current.setValue(text)
+  }
+})
 
 onBeforeUnmount(() => {
   disposed = true
+  textListener?.dispose()
   provider?.dispose()
   model.value?.dispose()
   model.value = null
 })
 
-defineExpose({ getValue, setValue, setHints })
+defineExpose({ getQuery, setHints })
 </script>
 
 <template>

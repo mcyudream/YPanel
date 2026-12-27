@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { DockerImage } from '@/api/modules/dockerext'
 import type { ImageUpdateCheck } from '@/api/modules/dockerenv'
-import YdLogViewer from '@/components/YdLogViewer/index.vue'
-import { dockerExtApi } from '@/api/modules/dockerext'
+import type { DockerImage } from '@/api/modules/dockerext'
 import { dockerImgApi } from '@/api/modules/dockerenv'
+import { dockerExtApi } from '@/api/modules/dockerext'
 import { taskApi } from '@/api/modules/task'
-import { i18n } from '@/locales'
+import YdLogViewer from '@/components/YdLogViewer/index.vue'
 import { useTaskJob } from '@/composables/useTaskJob'
+import { i18n } from '@/locales'
 
 // 镜像管理（自 Docker 管理页迁入，M23）：列表 + 拉取 + 删除 + 清理悬空。
 // M35：构建 / 导入 / 导出 / 打标签 / 更新检查。
@@ -289,102 +289,117 @@ async function doCheckUpdates() {
 </script>
 
 <template>
-  <div>
-    <FaPageMain>
-  <div>
-    <div class="mb-3 flex flex-wrap items-center gap-2">
-      <YdDockerNodeSelect />
-      <FaInput v-model="search" :placeholder="$t('container.images.searchPlaceholder')" class="h-8 w-52!" />
-      <div class="ml-auto flex items-center gap-2">
-        <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
-          <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="doCheckUpdates" :loading="updatesBusy">
-          <FaIcon name="i-lucide:scan-search" class="mr-1" /> {{ $t('container.images.checkUpdates') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="buildVisible = true">
-          <FaIcon name="i-lucide:hammer" class="mr-1" /> {{ $t('container.images.build') }}
-        </FaButton>
-        <label class="cursor-pointer rounded-md border px-3 py-1.5 text-sm transition-colors hover:bg-accent/50">
-          <FaIcon name="i-lucide:upload" class="mr-1" /> {{ $t('common.import') }}
-          <input ref="importInputRef" type="file" class="hidden" accept=".tar,.tar.gz,.tgz" @change="doImport">
-        </label>
-        <FaButton variant="outline" size="sm" @click="pruneImages">
-          {{ $t('container.images.pruneDangling') }}
-        </FaButton>
-        <FaButton v-auth="['docker:write']" size="sm" @click="pullVisible = true">
-          <FaIcon name="i-lucide:download" class="mr-1" /> {{ $t('container.images.pull') }}
-        </FaButton>
-      </div>
-    </div>
-
-    <div class="overflow-x-auto rounded-lg border">
-      <table class="w-full text-sm">
-        <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
-          <tr>
-            <th class="px-3 py-2">TAG</th>
-            <th class="px-3 py-2">ID</th>
-            <th class="px-3 py-2">{{ $t('common.size') }}</th>
-            <th class="hidden px-3 py-2 md:table-cell">{{ $t('container.common.createdAt') }}</th>
-            <th class="px-3 py-2 text-right">{{ $t('common.operation') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="loading && !filtered.length">
-            <td colspan="5" class="px-3 py-10 text-center text-muted-foreground">
-              {{ $t('common.loading') }}
-            </td>
-          </tr>
-          <tr v-else-if="!filtered.length">
-            <td colspan="5" class="px-3 py-10 text-center text-muted-foreground">
-              {{ $t('container.common.noImages') }}
-            </td>
-          </tr>
-          <tr v-for="img in paged" :key="img.id" class="border-t transition-colors hover:bg-accent/30">
-            <td class="px-3 py-1.5 font-mono text-[13px]">
-              <div class="flex items-center gap-2">
-                <YdAppIcon :name="img.tags[0] || img.id" :size="18" />
-                <div>
-                  <div v-for="t in img.tags" :key="t">
-                    {{ t }}
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <YdDockerNodeSelect />
+        <FaInput v-model="search" :placeholder="$t('container.images.searchPlaceholder')" class="h-8 w-52!" />
+        <template #actions>
+          <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
+            <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
+          </FaButton>
+          <FaButton variant="outline" size="sm" :loading="updatesBusy" @click="doCheckUpdates">
+            <FaIcon name="i-lucide:scan-search" class="mr-1" /> {{ $t('container.images.checkUpdates') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="buildVisible = true">
+            <FaIcon name="i-lucide:hammer" class="mr-1" /> {{ $t('container.images.build') }}
+          </FaButton>
+          <label class="text-sm px-3 py-1.5 border rounded-md cursor-pointer transition-colors hover:bg-accent/50">
+            <FaIcon name="i-lucide:upload" class="mr-1" /> {{ $t('common.import') }}
+            <input ref="importInputRef" type="file" class="hidden" accept=".tar,.tar.gz,.tgz" @change="doImport">
+          </label>
+          <FaButton variant="outline" size="sm" @click="pruneImages">
+            {{ $t('container.images.pruneDangling') }}
+          </FaButton>
+          <FaButton v-auth="['docker:write']" size="sm" @click="pullVisible = true">
+            <FaIcon name="i-lucide:download" class="mr-1" /> {{ $t('container.images.pull') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <YdTableFrame :scroll-key="page">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
+            <tr>
+              <th class="px-3 py-2">
+                TAG
+              </th>
+              <th class="px-3 py-2">
+                ID
+              </th>
+              <th class="px-3 py-2">
+                {{ $t('common.size') }}
+              </th>
+              <th class="px-3 py-2 hidden md:table-cell">
+                {{ $t('container.common.createdAt') }}
+              </th>
+              <th class="px-3 py-2 text-right">
+                {{ $t('common.operation') }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="loading && !filtered.length">
+              <td colspan="5" class="text-muted-foreground px-3 py-10 text-center">
+                {{ $t('common.loading') }}
+              </td>
+            </tr>
+            <tr v-else-if="!filtered.length">
+              <td colspan="5" class="text-muted-foreground px-3 py-10 text-center">
+                {{ $t('container.common.noImages') }}
+              </td>
+            </tr>
+            <tr v-for="img in paged" :key="img.id" class="border-t transition-colors hover:bg-accent/30">
+              <td class="text-[13px] font-mono px-3 py-1.5">
+                <div class="flex gap-2 items-center">
+                  <YdAppIcon :name="img.tags[0] || img.id" :size="18" />
+                  <div>
+                    <div v-for="t in img.tags" :key="t">
+                      {{ t }}
+                    </div>
+                    <span v-if="!img.tags.length" class="text-muted-foreground">&lt;none&gt;</span>
                   </div>
-                  <span v-if="!img.tags.length" class="text-muted-foreground">&lt;none&gt;</span>
                 </div>
-              </div>
-            </td>
-            <td class="px-3 py-1.5 font-mono text-xs text-muted-foreground">
-              {{ img.id.slice(0, 12) }}
-            </td>
-            <td class="px-3 py-1.5 text-xs tabular-nums">
-              {{ fmtSize(img.sizeMb) }}
-            </td>
-            <td class="hidden px-3 py-1.5 text-xs tabular-nums text-muted-foreground md:table-cell">
-              {{ fmtTime(img.createdAt) }}
-            </td>
-            <td class="px-3 py-1.5 text-right">
-              <FaButton variant="ghost" size="sm" :disabled="!img.tags.length" :title="$t('container.images.tagTitle')" @click="openTag(img)">
-                {{ $t('container.images.tagBtn') }}
-              </FaButton>
-              <FaButton variant="ghost" size="sm" :loading="saveBusy === img.id" :disabled="!img.tags.length" :title="$t('container.images.exportTar')" @click="doSave(img)">
-                {{ $t('common.export') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" @click="removeImage(img)">
-                {{ $t('common.delete') }}
-              </FaButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <FaPagination v-model:page="page" v-model:size="size" :total="filtered.length" class="mt-3" />
+              </td>
+              <td class="text-xs text-muted-foreground font-mono px-3 py-1.5">
+                {{ img.id.slice(0, 12) }}
+              </td>
+              <td class="text-xs px-3 py-1.5 tabular-nums">
+                {{ fmtSize(img.sizeMb) }}
+              </td>
+              <td class="text-xs text-muted-foreground px-3 py-1.5 hidden tabular-nums md:table-cell">
+                {{ fmtTime(img.createdAt) }}
+              </td>
+              <td class="px-3 py-1.5 text-right">
+                <FaButton variant="ghost" size="sm" :disabled="!img.tags.length" :title="$t('container.images.tagTitle')" @click="openTag(img)">
+                  {{ $t('container.images.tagBtn') }}
+                </FaButton>
+                <FaButton variant="ghost" size="sm" :loading="saveBusy === img.id" :disabled="!img.tags.length" :title="$t('container.images.exportTar')" @click="doSave(img)">
+                  {{ $t('common.export') }}
+                </FaButton>
+                <FaButton variant="outline" size="sm" @click="removeImage(img)">
+                  {{ $t('common.delete') }}
+                </FaButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <template #footer>
+          <FaPagination v-model:page="page" v-model:size="size" :total="filtered.length" />
+        </template>
+      </YdTableFrame>
+    </YdTablePage>
 
     <FaModal v-model="pullVisible" :title="pullTaskId ? $t('container.images.pullRunning', { name: pullRef }) : $t('container.images.pull')" :destroy-on-close="true" :close-on-click-modal="false">
       <div v-if="!pullTaskId" class="flex flex-col gap-2">
         <FaInput v-model="pullRef" :placeholder="$t('container.images.pullPlaceholder')" class="w-full" @keyup.enter="doPull" />
-        <div class="text-xs text-muted-foreground">{{ $t('container.images.pullHint') }}</div>
+        <div class="text-xs text-muted-foreground">
+          {{ $t('container.images.pullHint') }}
+        </div>
       </div>
       <div v-else class="flex flex-col gap-2">
-        <div class="text-xs text-muted-foreground">{{ $t('container.images.taskNo', { n: pullTaskId }) }} · {{ pullTask?.status === 'success' ? $t('container.images.statusDone') : pullTask?.status === 'failed' ? $t('common.failed') : $t('container.images.pulling') }}</div>
+        <div class="text-xs text-muted-foreground">
+          {{ $t('container.images.taskNo', { n: pullTaskId }) }} · {{ pullTask?.status === 'success' ? $t('container.images.statusDone') : pullTask?.status === 'failed' ? $t('common.failed') : $t('container.images.pulling') }}
+        </div>
         <YdLogViewer :logs="pullTask?.logText || ''" height="280px" />
       </div>
       <template #footer>
@@ -418,7 +433,9 @@ async function doCheckUpdates() {
           <span class="text-xs text-muted-foreground">{{ $t('container.images.tagLabel') }}</span>
           <FaInput v-model="buildForm.tag" :placeholder="$t('container.images.tagPlaceholder')" class="w-full" />
         </label>
-        <div class="text-xs text-muted-foreground">{{ $t('container.images.buildHint') }}</div>
+        <div class="text-xs text-muted-foreground">
+          {{ $t('container.images.buildHint') }}
+        </div>
       </div>
       <template #footer>
         <FaButton variant="outline" @click="buildVisible = false">
@@ -433,7 +450,9 @@ async function doCheckUpdates() {
     <!-- M35：打标签 -->
     <FaModal v-model="tagVisible" :title="$t('container.images.tagModalTitle')" :destroy-on-close="true">
       <div class="flex flex-col gap-3">
-        <div class="text-xs text-muted-foreground">{{ $t('container.images.source', { name: tagForm.src }) }}</div>
+        <div class="text-xs text-muted-foreground">
+          {{ $t('container.images.source', { name: tagForm.src }) }}
+        </div>
         <FaInput v-model="tagForm.dst" :placeholder="$t('container.images.newTagPlaceholder')" class="w-full" @keyup.enter="doTag" />
       </div>
       <template #footer>
@@ -448,29 +467,35 @@ async function doCheckUpdates() {
 
     <!-- M35：更新检查结果 -->
     <FaModal v-model="updatesVisible" :title="$t('container.images.updatesTitle')" class="max-w-3xl!" :destroy-on-close="true">
-      <div class="overflow-hidden rounded-lg border">
-        <table class="w-full text-sm">
-          <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
+      <div class="border rounded-lg overflow-hidden">
+        <table class="text-sm w-full">
+          <thead class="text-xs text-muted-foreground text-left bg-muted/50">
             <tr>
-              <th class="px-3 py-2">{{ $t('container.common.image') }}</th>
-              <th class="w-24 px-3 py-2">{{ $t('container.images.result') }}</th>
-              <th class="hidden px-3 py-2 md:table-cell">{{ $t('container.images.remoteDigest') }}</th>
+              <th class="px-3 py-2">
+                {{ $t('container.common.image') }}
+              </th>
+              <th class="px-3 py-2 w-24">
+                {{ $t('container.images.result') }}
+              </th>
+              <th class="px-3 py-2 hidden md:table-cell">
+                {{ $t('container.images.remoteDigest') }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="u in updates" :key="u.image" class="border-t">
-              <td class="px-3 py-2 font-mono text-xs break-all">
+              <td class="text-xs font-mono px-3 py-2 break-all">
                 {{ u.image }}
                 <div v-if="u.error" class="text-xs text-red-500">
                   {{ u.error }}
                 </div>
               </td>
               <td class="px-3 py-2">
-                <span v-if="!u.ok" class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{{ $t('common.unknown') }}</span>
-                <span v-else-if="u.hasUpdate" class="rounded-full bg-amber-500/10 px-2 py-0.5 text-xs text-amber-600">{{ $t('container.images.hasUpdate') }}</span>
-                <span v-else class="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-600">{{ $t('container.images.upToDate') }}</span>
+                <span v-if="!u.ok" class="text-xs text-muted-foreground px-2 py-0.5 rounded-full bg-muted">{{ $t('common.unknown') }}</span>
+                <span v-else-if="u.hasUpdate" class="text-xs text-amber-600 px-2 py-0.5 rounded-full bg-amber-500/10">{{ $t('container.images.hasUpdate') }}</span>
+                <span v-else class="text-xs text-emerald-600 px-2 py-0.5 rounded-full bg-emerald-500/10">{{ $t('container.images.upToDate') }}</span>
               </td>
-              <td class="hidden px-3 py-2 font-mono text-xs text-muted-foreground md:table-cell">
+              <td class="text-xs text-muted-foreground font-mono px-3 py-2 hidden md:table-cell">
                 {{ u.remoteDigest?.slice(0, 24) || '—' }}
               </td>
             </tr>
@@ -483,7 +508,5 @@ async function doCheckUpdates() {
         </FaButton>
       </template>
     </FaModal>
-  </div>
-    </FaPageMain>
   </div>
 </template>

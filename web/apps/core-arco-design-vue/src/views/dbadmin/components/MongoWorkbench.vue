@@ -6,6 +6,7 @@ import YdCodeEditor from '@/components/YdCodeEditor/index.vue'
 import JsonNode from '@/components/YdJsonViewer/JsonNode.vue'
 import { i18n } from '@/locales'
 import { loadMonaco } from '@/utils/monacoLoader'
+import { useDbConfirmation } from '../composables/useDbConfirmation'
 
 // MongoDB 工作台（对齐 Compass 核心体验）：
 // Documents（列表/表格双视图 + filter/project/sort/分页 + 克隆/导出）｜Aggregations（管道构建器，只读）｜Indexes（定义/唯一/大小/使用统计）。
@@ -17,7 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{ collectionsChange: [name: string] }>()
 
 const toast = useFaToast()
-const modal = useFaModal()
+const confirm = useDbConfirmation()
 
 const tab = ref<'docs' | 'agg' | 'idx'>('docs')
 
@@ -257,7 +258,7 @@ async function submitDoc() {
 
 async function delDoc(docStr: string) {
   const id = docId(docStr)
-  const ok = await modal.confirm({ title: i18n.global.t('dbadmin.mongo.deleteDoc'), content: i18n.global.t('dbadmin.mongo.deleteDocConfirm') })
+  const ok = await confirm({ danger: true, title: i18n.global.t('dbadmin.mongo.deleteDoc'), content: i18n.global.t('dbadmin.mongo.deleteDocConfirm') })
   if (!ok) {
     return
   }
@@ -413,7 +414,7 @@ async function dropIndex(name: string) {
     toast.warning(i18n.global.t('dbadmin.mongo.idIndexProtected'))
     return
   }
-  const ok = await modal.confirm({ title: i18n.global.t('dbadmin.common.indexDeleteTitle'), content: i18n.global.t('dbadmin.common.indexDeleteConfirm', { name }) })
+  const ok = await confirm({ danger: true, title: i18n.global.t('dbadmin.common.indexDeleteTitle'), content: i18n.global.t('dbadmin.common.indexDeleteConfirm', { name }) })
   if (!ok) {
     return
   }
@@ -477,7 +478,7 @@ async function dropCollection() {
   if (!props.collection) {
     return
   }
-  const ok = await modal.confirm({ title: i18n.global.t('dbadmin.mongo.deleteCollection'), content: i18n.global.t('dbadmin.mongo.deleteCollectionConfirm', { name: props.collection }) })
+  const ok = await confirm({ danger: true, title: i18n.global.t('dbadmin.mongo.deleteCollection'), content: i18n.global.t('dbadmin.mongo.deleteCollectionConfirm', { name: props.collection }) })
   if (!ok) {
     return
   }
@@ -504,8 +505,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mongo-workbench flex flex-col gap-3 size-full min-h-0 min-w-0">
-    <div class="flex shrink-0 flex-wrap gap-2 items-center">
+  <div class="mongo-workbench flex flex-1 flex-col min-h-0 min-w-0 overflow-auto">
+    <YdTableToolbar>
       <div v-if="collection" class="max-w-full overflow-x-auto">
         <FaTabs
           v-model="tab" :list="[
@@ -515,7 +516,7 @@ onBeforeUnmount(() => {
           ]" list-class="w-max"
         />
       </div>
-      <div class="ml-auto flex flex-wrap gap-2 items-center">
+      <template #actions>
         <FaButton size="sm" variant="outline" @click="openCollAction('create')">
           <FaIcon name="i-lucide:plus" /> {{ $t('dbadmin.mongo.createCollection') }}
         </FaButton>
@@ -529,8 +530,8 @@ onBeforeUnmount(() => {
             <FaIcon name="i-lucide:ellipsis" />
           </FaButton>
         </FaDropdown>
-      </div>
-    </div>
+      </template>
+    </YdTableToolbar>
 
     <div v-if="!collection" class="text-sm text-muted-foreground flex flex-1 items-center justify-center">
       {{ $t('dbadmin.mongo.selectCollectionHint') }}
@@ -538,18 +539,20 @@ onBeforeUnmount(() => {
 
     <!-- ============ Documents ============ -->
     <template v-else-if="tab === 'docs'">
-      <div class="p-2 border rounded-lg bg-muted/20 flex flex-wrap gap-2 items-center">
+      <YdTableToolbar class="bg-muted/20">
         <FaInput v-model="filterText" class="flex-1 min-w-40" input-class="font-mono text-xs" :placeholder="$t('dbadmin.mongo.filterPlaceholder')" :aria-label="$t('dbadmin.mongo.filterPlaceholder')" @keydown.enter="load(0)" />
         <FaInput v-model="projectText" class="flex-1 min-w-36" input-class="font-mono text-xs" :placeholder="$t('dbadmin.mongo.projectPlaceholder')" :aria-label="$t('dbadmin.mongo.projectPlaceholder')" @keydown.enter="load(0)" />
         <FaInput v-model="sortField" class="w-24" input-class="font-mono text-xs" :placeholder="$t('dbadmin.mongo.sortField')" :aria-label="$t('dbadmin.mongo.sortField')" @keydown.enter="load(0)" />
         <FaButton variant="outline" size="icon" :title="$t('dbadmin.mongo.sortDirection')" :aria-label="$t('dbadmin.mongo.sortDirection')" @click="sortDir = sortDir === 'asc' ? 'desc' : 'asc'">
           <FaIcon :name="sortDir === 'asc' ? 'i-lucide:arrow-up' : 'i-lucide:arrow-down'" />
         </FaButton>
-        <FaButton :loading="loading" @click="load(0)">
-          {{ $t('dbadmin.mongo.query') }}
-        </FaButton>
-      </div>
-      <div class="flex flex-wrap gap-2 items-center">
+        <template #actions>
+          <FaButton size="sm" :loading="loading" @click="load(0)">
+            {{ $t('dbadmin.mongo.query') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <div class="px-3 py-1 border-b flex shrink-0 flex-wrap gap-2 items-center">
         <div class="p-1 rounded-lg bg-muted/65 flex gap-1 items-center">
           <FaButton :variant="viewMode === 'list' ? 'outline' : 'ghost'" size="icon-sm" :aria-pressed="viewMode === 'list'" :title="$t('dbadmin.mongo.listView')" :aria-label="$t('dbadmin.mongo.listView')" @click="viewMode = 'list'">
             <FaIcon name="i-lucide:list" />
@@ -575,35 +578,34 @@ onBeforeUnmount(() => {
         {{ error }}
       </div>
 
-      <!-- 列表视图 -->
-      <div v-if="viewMode === 'list'" class="flex-1 min-h-0 overflow-auto space-y-2">
-        <div v-for="(docStr, i) in page?.docs ?? []" :key="i" class="border rounded-md">
-          <div class="text-xs text-muted-foreground px-3 py-1.5 border-b bg-muted/40 flex gap-2 items-center">
-            <span class="font-mono truncate" :title="$t('dbadmin.mongo.editFullHint')">{{ docId(docStr) }}</span>
-            <span class="flex-1" />
-            <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.cloneHint')" @click="openEditor('clone', docStr)">
-              <FaIcon name="i-lucide:copy" class="text-sm" />
-            </FaButton>
-            <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.editDoc')" @click="openEditor('edit', docStr)">
-              <FaIcon name="i-lucide:pencil" class="text-sm" />
-            </FaButton>
-            <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.deleteDoc')" @click="delDoc(docStr)">
-              <FaIcon name="i-lucide:trash-2" class="text-sm" />
-            </FaButton>
+      <YdTableFrame class="mongo-documents" :scroll-key="skip">
+        <div v-if="viewMode === 'list'" class="p-2 space-y-2">
+          <div v-for="(docStr, i) in page?.docs ?? []" :key="i" class="border rounded-md">
+            <div class="text-xs text-muted-foreground px-3 py-1.5 border-b bg-muted/40 flex gap-2 items-center">
+              <span class="font-mono truncate" :title="$t('dbadmin.mongo.editFullHint')">{{ docId(docStr) }}</span>
+              <span class="flex-1" />
+              <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.cloneHint')" @click="openEditor('clone', docStr)">
+                <FaIcon name="i-lucide:copy" class="text-sm" />
+              </FaButton>
+              <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.editDoc')" @click="openEditor('edit', docStr)">
+                <FaIcon name="i-lucide:pencil" class="text-sm" />
+              </FaButton>
+              <FaButton variant="ghost" size="icon-sm" :title="$t('dbadmin.mongo.deleteDoc')" @click="delDoc(docStr)">
+                <FaIcon name="i-lucide:trash-2" class="text-sm" />
+              </FaButton>
+            </div>
+            <div class="text-xs leading-relaxed font-mono p-3 max-h-64 overflow-auto">
+              <JsonNode name="doc" :value="toDisplayDoc(docStr)" root :expand-level="3" />
+            </div>
           </div>
-          <div class="text-xs leading-relaxed font-mono p-3 max-h-64 overflow-auto">
-            <JsonNode name="doc" :value="toDisplayDoc(docStr)" root :expand-level="3" />
+          <div v-if="!loading && !page?.docs.length" class="text-sm text-muted-foreground py-8 text-center">
+            {{ $t('dbadmin.mongo.noDocs') }}
           </div>
         </div>
-        <div v-if="!loading && !page?.docs.length" class="text-sm text-muted-foreground py-8 text-center">
-          {{ $t('dbadmin.mongo.noDocs') }}
-        </div>
-      </div>
 
-      <!-- 表格视图 -->
-      <div v-else class="border rounded-md flex-1 min-h-0 overflow-auto">
-        <table class="text-xs w-max">
-          <thead class="text-left bg-muted/80 top-0 sticky z-10 backdrop-blur">
+        <!-- 表格视图 -->
+        <table v-else class="text-xs min-w-full w-max">
+          <thead class="text-left">
             <tr>
               <th class="text-muted-foreground px-2 py-1.5 border-b w-10">
                 #
@@ -648,13 +650,12 @@ onBeforeUnmount(() => {
             </tr>
           </tbody>
         </table>
-      </div>
-
-      <div class="text-xs text-muted-foreground flex shrink-0 flex-wrap gap-2 items-center">
-        <span v-if="page">{{ $t('common.total', { n: page.total }) }}</span>
-        <YdSelect v-model="pageSize" :options="[25, 50, 100].map(value => ({ label: $t('dbadmin.mongo.perPage', { n: value }), value }))" @update:model-value="load(0)" />
-        <FaPagination v-if="page && page.total > pageSize" :page="curPageNo" :size="pageSize" :total="page.total" layout="pager" class="ml-auto max-w-full overflow-x-auto" @update:page="gotoPage" />
-      </div>
+        <template #footer>
+          <span v-if="page" class="text-xs text-muted-foreground">{{ $t('common.total', { n: page.total }) }}</span>
+          <YdSelect v-model="pageSize" :options="[25, 50, 100].map(value => ({ label: $t('dbadmin.mongo.perPage', { n: value }), value }))" @update:model-value="load(0)" />
+          <FaPagination v-if="page && page.total > pageSize" :page="curPageNo" :size="pageSize" :total="page.total" layout="pager" @update:page="gotoPage" />
+        </template>
+      </YdTableFrame>
     </template>
 
     <!-- ============ Aggregations ============ -->
@@ -892,8 +893,13 @@ onBeforeUnmount(() => {
   container-type: inline-size;
 }
 
+.mongo-documents,
 .mongo-aggregation {
-  grid-template-rows: minmax(8rem, 12rem) minmax(10rem, 1fr);
+  flex: 1 0 9rem;
+}
+
+.mongo-aggregation {
+  grid-template-rows: minmax(0, 40%) minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 
