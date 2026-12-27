@@ -29,6 +29,7 @@ const logLoading = ref(false)
 const expanded = ref<number>()
 const canWrite = computed(() => auth('workflow:write'))
 const pendingRun = ref(0)
+const canceling = ref<number>()
 let listRequest = 0
 let logRequest = 0
 
@@ -114,6 +115,29 @@ function changeLogPage(nextPage: number) {
   logPage.value = nextPage
   expanded.value = undefined
   void loadRuns()
+}
+
+async function cancelRun(run: WorkflowRun) {
+  const id = active.value?.id
+  const userId = account.userId
+  if (!id || canceling.value !== undefined) {
+    return
+  }
+  canceling.value = run.id
+  try {
+    await workflowApi.cancelRun(id, run.id)
+    if (userId === account.userId && active.value?.id === id) {
+      await loadRuns()
+    }
+  }
+  catch (e) {
+    if (userId === account.userId) {
+      showError(e)
+    }
+  }
+  finally {
+    canceling.value = undefined
+  }
 }
 
 function run(row: Workflow) {
@@ -309,14 +333,19 @@ onBeforeUnmount(() => {
       </p>
       <div v-else class="space-y-2">
         <article v-for="row in logs" :key="row.id" class="border rounded-lg overflow-hidden">
-          <FaButton variant="ghost" class="w-full px-3! py-2! h-auto! justify-start!" :aria-expanded="expanded === row.id" @click="expanded = expanded === row.id ? undefined : row.id">
-            <FaIcon :name="expanded === row.id ? 'i-lucide:chevron-down' : 'i-lucide:chevron-right'" />
-            <span class="text-xs text-left flex flex-wrap gap-x-2 gap-y-1">
-              <span class="font-semibold">{{ scheduleStatus(row.status) }}</span>
-              <span>{{ formatScheduleDate(row.startAt) }}</span>
-              <span class="text-muted-foreground">{{ t(`automation.kind.${row.trigger}`) }} · #{{ row.id }}</span>
-            </span>
-          </FaButton>
+          <div class="flex flex-wrap gap-1 min-w-0 items-center">
+            <FaButton variant="ghost" class="flex-1 min-w-0 px-3! py-2! h-auto! justify-start!" :aria-expanded="expanded === row.id" @click="expanded = expanded === row.id ? undefined : row.id">
+              <FaIcon :name="expanded === row.id ? 'i-lucide:chevron-down' : 'i-lucide:chevron-right'" />
+              <span class="text-xs text-left flex flex-wrap gap-x-2 gap-y-1">
+                <span class="font-semibold">{{ scheduleStatus(row.status) }}</span>
+                <span>{{ formatScheduleDate(row.startAt) }}</span>
+                <span class="text-muted-foreground">{{ t(`automation.kind.${row.trigger}`) }} · #{{ row.id }}</span>
+              </span>
+            </FaButton>
+            <FaButton v-if="row.canCancel" variant="outline" size="sm" class="mx-2" :loading="canceling === row.id" :disabled="canceling !== undefined" @click="cancelRun(row)">
+              {{ t('automation.cancelRun') }}
+            </FaButton>
+          </div>
           <div v-if="expanded === row.id" class="p-3 border-t space-y-2">
             <p v-if="row.output" class="text-xs text-muted-foreground break-words">
               {{ row.output }}
@@ -327,10 +356,13 @@ onBeforeUnmount(() => {
             <ol class="space-y-2">
               <li v-for="step in row.steps" :key="step.index" class="text-xs p-2 rounded bg-muted/40 space-y-1">
                 <div class="flex flex-wrap gap-x-2 gap-y-1 items-center justify-between">
-                  <span class="font-medium">{{ step.index + 1 }}. {{ t(`automation.steps.${step.step.type}`) }} <span class="text-muted-foreground">{{ workflowStepTarget(step.step) }}</span></span>
-                  <span>{{ scheduleStatus(step.status) }}</span>
+                  <span class="font-medium break-all">{{ step.index + 1 }}. {{ t(`automation.steps.${step.step.type}`) }} <span class="text-muted-foreground">{{ workflowStepTarget(step.step) }}</span></span>
+                  <span>{{ scheduleStatus(step.status) }}<template v-if="step.exitCode != null"> · {{ t('automation.exitCode', { code: step.exitCode }) }}</template></span>
                 </div>
-                <pre v-if="step.output" class="text-xs text-muted-foreground whitespace-pre-wrap break-words">{{ step.output }}</pre>
+                <p v-if="step.error" class="text-destructive break-all">
+                  {{ step.error }}
+                </p>
+                <pre v-if="step.output" class="text-xs text-muted-foreground whitespace-pre-wrap break-all">{{ step.output }}</pre>
               </li>
             </ol>
           </div>

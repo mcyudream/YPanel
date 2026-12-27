@@ -14,12 +14,18 @@ type ScheduleSpec struct {
 }
 
 type WorkflowStep struct {
-	Type       string `json:"type"`
-	NodeID     string `json:"nodeId,omitempty"`
-	DatabaseID uint   `json:"databaseId,omitempty"`
-	SiteName   string `json:"siteName,omitempty"`
-	Title      string `json:"title,omitempty"`
-	Message    string `json:"message,omitempty"`
+	Type              string `json:"type"`
+	NodeID            string `json:"nodeId,omitempty"`
+	DatabaseID        uint   `json:"databaseId,omitempty"`
+	SiteName          string `json:"siteName,omitempty"`
+	Title             string `json:"title,omitempty"`
+	Message           string `json:"message,omitempty"`
+	Command           string `json:"command,omitempty"`
+	TimeoutSecs       int    `json:"timeoutSecs,omitempty"`
+	ProviderID        uint   `json:"providerId,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Prompt            string `json:"prompt,omitempty"`
+	UsePreviousOutput bool   `json:"usePreviousOutput,omitempty"`
 }
 
 type WorkflowSaveReq struct {
@@ -44,16 +50,19 @@ type Workflow struct {
 }
 
 type WorkflowStepRun struct {
-	Index   int          `json:"index"`
-	Step    WorkflowStep `json:"step"`
-	Status  string       `json:"status"`
-	Output  string       `json:"output,omitempty"`
-	StartAt *time.Time   `json:"startAt,omitempty"`
-	EndAt   *time.Time   `json:"endAt,omitempty"`
+	Index    int          `json:"index"`
+	Step     WorkflowStep `json:"step"`
+	Status   string       `json:"status"`
+	Output   string       `json:"output,omitempty"`
+	Error    string       `json:"error,omitempty"`
+	ExitCode *int         `json:"exitCode,omitempty"`
+	StartAt  *time.Time   `json:"startAt,omitempty"`
+	EndAt    *time.Time   `json:"endAt,omitempty"`
 }
 
 type WorkflowRun struct {
 	CronTaskLogItem
-	ActorID uint              `json:"actorId"`
-	Steps   []WorkflowStepRun `json:"steps"`
+	ActorID   uint              `json:"actorId"`
+	CanCancel bool              `json:"canCancel"`
+	Steps     []WorkflowStepRun `json:"steps"`
 }

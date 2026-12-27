@@ -143,33 +143,21 @@ onMounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="shield" :size="24" />
-          <span>{{ $t('firewall.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('firewall.desc') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton variant="outline" size="sm" @click="load">
-          <FaIcon name="i-lucide:refresh-cw" class="mr-1" :class="loading ? 'animate-spin' : ''" /> {{ $t('common.refresh') }}
-        </FaButton>
-        <FaButton v-if="fw?.available" size="sm" :variant="(fw.enabled ?? fw.running) ? 'outline' : 'default'" @click="toggleRun">
-          {{ (fw.enabled ?? fw.running) ? $t('firewall.disable') : $t('firewall.enable') }}
-        </FaButton>
-        <FaButton v-if="fw?.available" size="sm" @click="allowVisible = true">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('firewall.allowPort') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
-		<div class="flex justify-end mb-3">
-			<YdHostNodeSelect />
-		</div>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <YdHostNodeSelect />
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="load">
+            <FaIcon name="i-lucide:refresh-cw" class="mr-1" :class="loading ? 'animate-spin' : ''" /> {{ $t('common.refresh') }}
+          </FaButton>
+          <FaButton v-if="fw?.available" size="sm" :variant="(fw.enabled ?? fw.running) ? 'outline' : 'default'" @click="toggleRun">
+            {{ (fw.enabled ?? fw.running) ? $t('firewall.disable') : $t('firewall.enable') }}
+          </FaButton>
+          <FaButton v-if="fw?.available" size="sm" @click="allowVisible = true">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('firewall.allowPort') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <!-- fail2ban 入侵防护 -->
       <div class="mb-4 rounded-lg border bg-background p-4">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">

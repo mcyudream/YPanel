@@ -27,18 +27,22 @@ func (s *AIService) aiToolsWorkflows() []aiToolDef {
 	return []aiToolDef{
 		{
 			Name: "draft_workflow", Module: aiModWorkflows, Risk: aiRiskRead,
-			Desc: "把用户请求转换为可编辑的面板级工作流草稿。用户会在结果卡片核对步骤、目标和触发条件，再手动保存或启用。支持有序的节点状态检查、数据库备份、本机站点备份与站内通知。使用已查询的资源 ID，时间有歧义时先确认。",
+			Desc: "把用户请求转换为可编辑的面板级工作流草稿。用户会在结果卡片核对步骤、目标和触发条件，再手动保存或启用。支持依次执行节点检查、数据库或本机站点备份、站内通知、命令和 AI 指令。使用已查询的资源 ID，时间有歧义时先确认。",
 			Parameters: schObj(map[string]any{
 				"name":     schStr("工作流名称"),
 				"node":     schStr("调度节点 ID。闲时触发使用该节点的监控指标，默认 local"),
 				"schedule": automationScheduleSchema(true),
 				"steps": schArr("按执行顺序提供 1 到 12 个操作", schObj(map[string]any{
-					"type":       schEnum("步骤类型", workflowNodeCheck, workflowDBBackup, workflowSiteBackup, workflowNotify),
-					"nodeId":     schStr("节点状态检查目标 ID，省略时使用调度节点"),
-					"databaseId": schInt("数据库备份使用的纳管实例 ID"),
-					"siteName":   schStr("站点备份使用的本机站点名称"),
-					"title":      schStr("通知标题"),
-					"message":    schStr("通知内容"),
+					"type":              schEnum("步骤类型", workflowNodeCheck, workflowDBBackup, workflowSiteBackup, workflowNotify, workflowCommand, workflowAI),
+					"nodeId":            schStr("节点检查、命令或 AI 查询的目标节点 ID，省略时使用调度节点"),
+					"databaseId":        schInt("数据库备份使用的纳管实例 ID"),
+					"siteName":          schStr("站点备份使用的本机站点名称"),
+					"title":             schStr("通知标题"),
+					"message":           schStr("通知内容"),
+					"command":           schStr("command 步骤执行的 Shell 命令或脚本"),
+					"timeoutSecs":       schInt("命令超时秒数，默认 300"),
+					"prompt":            schStr("ai_instruction 步骤执行的自然语言指令，可使用只读面板工具"),
+					"usePreviousOutput": map[string]any{"type": "boolean", "description": "把紧邻前一步的输出作为 AI 的参考数据，第一步不可使用"},
 				}, "type")),
 			}, "name", "steps"),
 			Fn: func(ctx context.Context, input string) (string, error) {
@@ -54,6 +58,27 @@ func (s *AIService) aiToolsWorkflows() []aiToolDef {
 					return "", err
 				}
 				p.NodeID = p.Node
+				var cfg AIChatSettings
+				for i := range p.Steps {
+					step := &p.Steps[i]
+					if step.Type != workflowAI {
+						continue
+					}
+					if cfg.ProviderID == 0 {
+						cfg = s.AIChatDefaults(ctx)
+						if run, ok := s.runs.Load(ident.ConversationID); ok {
+							cfg = run.(*chatRun).settings
+						}
+						if cfg.ProviderID == 0 || cfg.Model == "" {
+							provider, err := s.aiChatProvider(cfg)
+							if err != nil {
+								return "", err
+							}
+							cfg.ProviderID, cfg.Model = provider.ID, provider.Model
+						}
+					}
+					step.ProviderID, step.Model = cfg.ProviderID, cfg.Model
+				}
 				draft, err := s.cron.DraftWorkflow(ctx, p.WorkflowSaveReq)
 				if err != nil {
 					return "", err
@@ -77,6 +102,24 @@ func (s *AIService) aiToolsWorkflows() []aiToolDef {
 					return "", err
 				}
 				return toolOut(out)
+			},
+		},
+		{
+			Name: "cancel_workflow_run", Module: aiModWorkflows, Risk: aiRiskWrite,
+			Desc:       "取消当前账号发起的工作流运行。使用 get_workflow_runs 返回的 run ID 和工作流 ID。已完成步骤保留。",
+			Parameters: schObj(map[string]any{"id": schInt("工作流 ID"), "runId": schInt("运行记录 ID")}, "id", "runId"),
+			Fn: func(ctx context.Context, input string) (string, error) {
+				p, err := parseToolArgs[struct {
+					ID    uint `json:"id"`
+					RunID uint `json:"runId"`
+				}](input)
+				if err != nil {
+					return "", err
+				}
+				if err := s.cron.CancelWorkflowRun(ctx, p.ID, p.RunID); err != nil {
+					return "", err
+				}
+				return toolOut(map[string]any{"id": p.ID, "runId": p.RunID})
 			},
 		},
 		{

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/ypanel/core/internal/service"
@@ -117,6 +119,24 @@ func (a *WorkflowAPI) Runs(c *gin.Context) {
 		return
 	}
 	respOK(c, out)
+}
+
+func (a *WorkflowAPI) CancelRun(c *gin.Context) {
+	id, err := idParam(c)
+	if err != nil {
+		respErr(c, err)
+		return
+	}
+	runID, err := strconv.ParseUint(c.Param("runId"), 10, strconv.IntSize)
+	if err != nil || runID == 0 {
+		respErr(c, errBadRequest("运行记录 ID 不合法"))
+		return
+	}
+	if err := a.Cron.CancelWorkflowRun(c.Request.Context(), id, uint(runID)); err != nil {
+		respErr(c, err)
+		return
+	}
+	respOK(c, struct{}{})
 }
 
 func (a *WorkflowAPI) Delete(c *gin.Context) {

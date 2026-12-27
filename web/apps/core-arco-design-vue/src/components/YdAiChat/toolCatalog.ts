@@ -168,6 +168,7 @@ export const toolCatalog: Record<string, Spec> = {
   draft_workflow: ['生成工作流草稿', 'action', 'workflowDraft'],
   list_workflows: ['工作流', 'list', 'name enabled shared scheduleStatus lastRunAt'],
   get_workflow_runs: ['工作流运行记录', 'list', 'taskName status trigger startAt durationMs'],
+  cancel_workflow_run: ['取消工作流运行', 'action', 'id runId'],
   delete_task: ['删除计划任务', 'action', 'id'],
   list_alert_rules: ['告警规则', 'state', 'name enabled metric threshold'],
   create_alert_rule: ['创建告警', 'action', 'name metric threshold'],

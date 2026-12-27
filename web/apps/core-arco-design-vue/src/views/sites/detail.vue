@@ -110,9 +110,9 @@ onMounted(load)
 
 <template>
   <div ref="rootRef">
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
+    <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <div class="flex flex-wrap gap-2 min-w-0 items-center">
           <YdMorphIcon name="globe" :size="24" />
           <span>{{ $t('sites.detail.title', { name: site?.name || '…' }) }}</span>
           <span
@@ -123,17 +123,12 @@ onMounted(load)
             {{ typeLabel[site.type] || site.type }}
           </span>
         </div>
-      </template>
-      <template #description>
-        <span v-if="site">{{ site.domain }}<span v-if="site.enabled" class="ml-2 text-emerald-600">· {{ $t('sites.detail.running') }}</span><span v-else class="ml-2 text-muted-foreground">· {{ $t('sites.detail.stopped') }}</span></span>
-        <span v-else>{{ $t('common.loading') }}</span>
-      </template>
-      <FaButton variant="outline" size="sm" @click="onBack">
-        <FaIcon name="i-lucide:arrow-left" class="mr-1" /> {{ $t('sites.detail.back') }}
-      </FaButton>
-    </FaPageHeader>
-
-    <FaPageMain>
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="onBack">
+            <FaIcon name="i-lucide:arrow-left" class="mr-1" /> {{ $t('sites.detail.back') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <div v-if="loading && !site" class="py-16 text-center text-sm text-muted-foreground">
         {{ $t('common.loading') }}
       </div>

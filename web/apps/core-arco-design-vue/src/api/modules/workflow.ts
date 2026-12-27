@@ -13,7 +13,7 @@ export interface ScheduleSpec {
   idleMinutes?: number
 }
 
-export type WorkflowStepType = 'check_node' | 'db_backup' | 'site_backup' | 'notify'
+export type WorkflowStepType = 'check_node' | 'db_backup' | 'site_backup' | 'notify' | 'command' | 'ai_instruction'
 
 export interface WorkflowStep {
   type: WorkflowStepType
@@ -22,6 +22,12 @@ export interface WorkflowStep {
   siteName?: string
   title?: string
   message?: string
+  command?: string
+  timeoutSecs?: number
+  providerId?: number
+  model?: string
+  prompt?: string
+  usePreviousOutput?: boolean
 }
 
 export interface WorkflowInput {
@@ -47,7 +53,8 @@ export interface Workflow extends WorkflowInput {
 export interface WorkflowRun extends CronTaskLog {
   status: string
   actorId: number
-  steps: { index: number, step: WorkflowStep, status: string, output?: string, startAt?: string, endAt?: string }[]
+  canCancel: boolean
+  steps: { index: number, step: WorkflowStep, status: string, output?: string, error?: string, exitCode?: number, startAt?: string, endAt?: string }[]
 }
 
 export default {
@@ -78,6 +85,9 @@ export default {
   async runs(id: number, page = 1) {
     const res = await api.get(`api/v1/workflows/${id}/runs`, { params: { page, pageSize: 10 }, silent: true })
     return res.data as PageResp<WorkflowRun>
+  },
+  cancelRun(id: number, runId: number) {
+    return api.post(`api/v1/workflows/${id}/runs/${runId}/cancel`, {}, { silent: true })
   },
   remove(id: number) {
     return api.delete(`api/v1/workflows/${id}`, { silent: true })

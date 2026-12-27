@@ -157,31 +157,19 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="activity" :size="24" />
-          <span>{{ $t('monitor.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('monitor.desc') }}</span>
-      </template>
-      <div class="flex flex-wrap items-center gap-1">
-        <button
+    <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <FaButton
           v-for="r in ranges"
           :key="r.seconds"
           type="button"
-          class="cursor-pointer rounded-md border px-2.5 py-1 text-xs transition-colors"
-          :class="activeSeconds === r.seconds ? 'border-primary bg-primary/10 text-foreground' : 'text-muted-foreground hover:bg-accent/50'"
+          size="sm"
+          :variant="activeSeconds === r.seconds ? 'default' : 'outline'"
           @click="switchRange(r.seconds)"
         >
           {{ r.label }}
-        </button>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain>
+        </FaButton>
+      </YdTableToolbar>
       <div v-if="summary" class="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <div class="rounded-lg border p-3">
           <div class="text-xs text-muted-foreground">{{ $t('monitor.cpuStats') }}</div>

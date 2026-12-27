@@ -39,5 +39,6 @@ export default {
     upgradeConfirm: 'Download {version} from {source}, verify, replace and restart (about 5-10 seconds of downtime; ypanel.bak is kept). Continue?',
     upgradeTo: 'Upgrade to {version}',
     sourceAuto: 'Auto select source', // version is the raw release tag (already has v prefix)
+    source: 'Update source',
   },
 }

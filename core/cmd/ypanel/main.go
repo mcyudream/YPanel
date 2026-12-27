@@ -135,10 +135,6 @@ func run(ctx context.Context, cfg *config.Config) error {
 	alertSvc.Start(ctx)
 	histSvc := service.NewHistoryRecorder(gdb, nodes)
 	histSvc.Start(ctx)
-	if err := cronSvc.Start(ctx); err != nil {
-		return fmt.Errorf("启动计划任务调度失败: %w", err)
-	}
-	defer cronSvc.Stop()
 	// M55 磁盘空间保护：低水位自动停容器强制清理（配置走 SettingService，事件落库）
 	diskGuardSvc := service.NewDiskGuardService(gdb, nodes, settings, notifSvc)
 	diskGuardSvc.SetTasks(taskSvc) // M65：一键恢复任务化
@@ -170,6 +166,11 @@ func run(ctx context.Context, cfg *config.Config) error {
 		slog.Error("AI 运行记录恢复失败", "err", err)
 		os.Exit(1)
 	}
+	cronSvc.AI = aiSvc
+	if err := cronSvc.Start(ctx); err != nil {
+		return fmt.Errorf("启动计划任务调度失败: %w", err)
+	}
+	defer cronSvc.Stop()
 	alertSvc.SetLogCentral(logCentralSvc) // P3 日志量告警：VL 聚合计数（metric=log 规则）
 	// M51：桌面工作台内网浏览器——会话式反代网关（第二端口）
 	webgwSvc := service.NewWebGwService(ctx, settings)

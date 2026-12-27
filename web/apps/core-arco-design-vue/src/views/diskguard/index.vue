@@ -139,22 +139,14 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="hard-drive" :size="24" />
-          <span>{{ $t('diskguard.page.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('diskguard.page.desc') }}</span>
-      </template>
-      <FaButton variant="outline" size="sm" @click="load">
-        <FaIcon name="i-lucide:refresh-cw" class="mr-1" :class="loading ? 'animate-spin' : ''" /> {{ $t('diskguard.page.refresh') }}
-      </FaButton>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="load">
+            <FaIcon name="i-lucide:refresh-cw" class="mr-1" :class="loading ? 'animate-spin' : ''" /> {{ $t('diskguard.page.refresh') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <!-- 触发横幅 -->
       <div v-if="activeEvents.length" class="mb-4">
         <FaAlert variant="destructive" :title="$t('diskguard.banner.title')" :description="$t('diskguard.banner.desc')" />

@@ -352,27 +352,17 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex gap-2 items-center">
-          <YdMorphIcon name="network" :size="24" />
-          <span>{{ $t('nodes.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('nodes.description') }}</span>
-      </template>
-      <div class="flex gap-2 items-center">
-        <FaButton variant="outline" size="sm" @click="openExec">
-          <YdMorphIcon name="terminal-square" :size="14" class="mr-1" /> {{ $t('nodes.batchCmd') }}
-        </FaButton>
-        <FaButton size="sm" @click="genCode">
-          <YdMorphIcon name="key-round" :size="14" class="mr-1" /> {{ $t('nodes.genPairCode') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="openExec">
+            <YdMorphIcon name="terminal-square" :size="14" class="mr-1" /> {{ $t('nodes.batchCmd') }}
+          </FaButton>
+          <FaButton size="sm" @click="genCode">
+            <YdMorphIcon name="key-round" :size="14" class="mr-1" /> {{ $t('nodes.genPairCode') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <div class="gap-4 grid md:grid-cols-2 xl:grid-cols-3">
         <div
           v-for="n in cards"

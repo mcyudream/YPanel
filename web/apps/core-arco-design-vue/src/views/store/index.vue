@@ -1013,32 +1013,15 @@ function statusText(s: StoreSource) {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="package" :size="24" />
-          <span>{{ $t('store.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('store.description') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton variant="outline" size="sm" :loading="syncing" @click="syncAll(true)">
-          <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('store.syncAll') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
-      <!-- 状态 Tab -->
-      <div class="mb-3 flex flex-wrap items-center gap-1 border-b border-border pb-2">
-        <button
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <FaButton
           v-for="t in TABS"
           :key="t.key"
           type="button"
-          class="cursor-pointer rounded-md px-3 py-1.5 text-sm transition-colors"
-          :class="activeTab === t.key ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-accent/50'"
+          size="sm"
+          :variant="activeTab === t.key ? 'secondary' : 'ghost'"
+          :aria-pressed="activeTab === t.key"
           @click="activeTab = t.key"
         >
           {{ t.label }}
@@ -1048,8 +1031,13 @@ function statusText(s: StoreSource) {
           >
             {{ upgradableCount > 99 ? '99+' : upgradableCount }}
           </span>
-        </button>
-      </div>
+        </FaButton>
+        <template #actions>
+          <FaButton variant="outline" size="sm" :loading="syncing" @click="syncAll(true)">
+            <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('store.syncAll') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
 
       <!-- 已安装：1Panel 风格大卡片（状态/启停/重启/重建/参数/日志/外链/卸载） -->
       <template v-if="activeTab === 'installed'">

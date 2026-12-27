@@ -342,9 +342,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootRef">
-    <FaPageHeader>
-      <template #title>
-        <div class="flex min-w-0 items-center gap-2.5">
+    <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <div class="flex flex-wrap gap-2.5 min-w-0 items-center">
           <FaButton variant="ghost" size="icon-sm" :title="$t('container.appDetail.closeTitle')" @click="onBack">
             <FaIcon name="i-lucide:arrow-left" class="text-base" />
           </FaButton>
@@ -359,36 +359,31 @@ onBeforeUnmount(() => {
           <span v-if="install" class="shrink-0 rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
             v{{ install.version }}
           </span>
+          <span v-if="total > 0" class="text-xs text-muted-foreground">{{ $t('container.appDetail.runningStats', { running, total }) }}</span>
         </div>
-      </template>
-      <template #description>
-        <span class="font-mono text-xs">{{ info?.dir || project }}<template v-if="total > 0"> · {{ $t('container.appDetail.runningStats', { running, total }) }}</template><template v-else> · {{ $t('container.appDetail.undeployedHint') }}</template></span>
-      </template>
-      <div class="flex flex-wrap items-center gap-2">
-        <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
-          <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
-        </FaButton>
-        <FaButton v-if="running === 0" v-auth="['compose:write']" size="sm" :loading="acting === 'up'" @click="doUp">
-          {{ $t('common.start') }}
-        </FaButton>
-        <template v-else>
-          <FaButton variant="outline" size="sm" :loading="acting === 'up'" :title="$t('container.common.recreateTitle')" @click="doUp">
-            {{ $t('container.common.recreate') }}
+        <template #actions>
+          <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
+            <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
           </FaButton>
-          <FaButton variant="outline" size="sm" :loading="acting === 'down'" @click="confirmDown">
-            {{ $t('common.stop') }}
+          <FaButton v-if="running === 0" v-auth="['compose:write']" size="sm" :loading="acting === 'up'" @click="doUp">
+            {{ $t('common.start') }}
+          </FaButton>
+          <template v-else>
+            <FaButton variant="outline" size="sm" :loading="acting === 'up'" :title="$t('container.common.recreateTitle')" @click="doUp">
+              {{ $t('container.common.recreate') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" :loading="acting === 'down'" @click="confirmDown">
+              {{ $t('common.stop') }}
+            </FaButton>
+          </template>
+          <FaButton v-if="mainYaml" variant="outline" size="sm" @click="openFile(mainYaml, info?.dir)">
+            <FaIcon name="i-lucide:pen-line" class="mr-1" /> {{ $t('container.common.editConfig') }}
+          </FaButton>
+          <FaButton v-if="mainYaml" variant="outline" size="sm" @click="revisionVisible = true">
+            <FaIcon name="i-lucide:history" class="mr-1" /> {{ $t('container.common.revisionHistory') }}
           </FaButton>
         </template>
-        <FaButton v-if="mainYaml" variant="outline" size="sm" @click="openFile(mainYaml, info?.dir)">
-          <FaIcon name="i-lucide:pen-line" class="mr-1" /> {{ $t('container.common.editConfig') }}
-        </FaButton>
-        <FaButton v-if="mainYaml" variant="outline" size="sm" @click="revisionVisible = true">
-          <FaIcon name="i-lucide:history" class="mr-1" /> {{ $t('container.common.revisionHistory') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain>
+      </YdTableToolbar>
       <div v-if="!info" class="rounded-lg border p-10 text-center text-sm text-muted-foreground">
         {{ $t('container.appDetail.notFound', { name: project }) }}
       </div>

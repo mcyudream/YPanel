@@ -345,25 +345,15 @@ onMounted(async () => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex gap-2 items-center">
-          <FaIcon name="i-lucide:terminal" :size="22" />
-          <span>{{ $t('tools.ssh.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('tools.ssh.desc') }}</span>
-      </template>
-      <div class="flex gap-2 items-center">
-        <YdNodeSelect v-model="nodeId" :nodes="nodes" button-class="w-48" />
-        <FaButton variant="outline" size="sm" :loading="keysBusy" @click="loadAll">
-          <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <YdNodeSelect v-model="nodeId" :nodes="nodes" button-class="w-48" />
+        <template #actions>
+          <FaButton variant="outline" size="sm" :loading="keysBusy" @click="loadAll">
+            <FaIcon name="i-lucide:refresh-cw" class="mr-1" /> {{ $t('common.refresh') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <div class="space-y-4">
         <!-- sshd 配置 -->
         <section class="p-4 border rounded-lg bg-background">

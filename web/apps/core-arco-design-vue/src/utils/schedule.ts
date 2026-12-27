@@ -43,7 +43,9 @@ export function scheduleStatus(status: string) {
 
 export function workflowStepTarget(step: WorkflowStep) {
   switch (step.type) {
-    case 'check_node': return step.nodeId === 'local' ? i18n.global.t('components.ydNodeSelect.local') : step.nodeId || ''
+    case 'check_node':
+    case 'command': return step.nodeId === 'local' ? i18n.global.t('components.ydNodeSelect.local') : step.nodeId || ''
+    case 'ai_instruction': return step.model || ''
     case 'db_backup': return step.databaseId ? `#${step.databaseId}` : ''
     case 'site_backup': return step.siteName || ''
     case 'notify': return step.title || ''

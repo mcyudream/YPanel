@@ -160,22 +160,14 @@ onMounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="bell" :size="24" />
-          <span>{{ $t('alert.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('alert.description') }}</span>
-      </template>
-      <FaButton size="sm" @click="createVisible = true">
-        <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('alert.newRule') }}
-      </FaButton>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <template #actions>
+          <FaButton size="sm" @click="createVisible = true">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('alert.newRule') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <!-- M37：邮件通道全局设置 -->
       <section class="mb-4 rounded-lg border bg-background p-4">
         <div class="flex flex-wrap items-center gap-2">

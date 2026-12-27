@@ -15,6 +15,7 @@ const toast = useFaToast()
 const backups = ref<{ name: string, sizeMb: number, modTime: string, path: string }[]>([])
 const loading = ref(false)
 const backupBusy = ref(false)
+const snapshotInput = ref<HTMLInputElement>()
 const restoreHint = ref('')
 // M34：远程上传选项
 const storageAccounts = ref<StorageAccount[]>([])
@@ -307,29 +308,21 @@ onMounted(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="save" :size="24" />
-          <span>{{ $t('manage.backups.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('manage.backups.desc') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton variant="outline" size="sm" @click="showHint">{{ $t('manage.backups.restoreHint') }}</FaButton>
-        <label class="cursor-pointer rounded-md border px-3 py-1.5 text-sm transition-colors hover:bg-accent/50">
-          {{ $t('manage.backups.importSnap') }}
-          <input ref="importInputRef" type="file" class="hidden" accept=".db" @change="doImportSnap">
-        </label>
-        <FaButton size="sm" :loading="backupBusy" @click="doBackup">
-          <YdMorphIcon name="save" :size="14" class="mr-1" /> {{ $t('manage.backups.backupNow') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="showHint">
+            {{ $t('manage.backups.restoreHint') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="snapshotInput?.click()">
+            {{ $t('manage.backups.importSnap') }}
+          </FaButton>
+          <input ref="snapshotInput" type="file" class="hidden" accept=".db" @change="doImportSnap">
+          <FaButton size="sm" :loading="backupBusy" @click="doBackup">
+            <YdMorphIcon name="save" :size="14" class="mr-1" /> {{ $t('manage.backups.backupNow') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <!-- M47：系统级快照 -->
       <div class="mb-4 rounded-lg border p-4">
         <div class="flex flex-wrap items-center gap-2">

@@ -873,80 +873,72 @@ function removeBackup(file: string) {
 </script>
 
 <template>
-  <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="file-code" :size="24" />
-          <span>{{ $t('runtimes.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('runtimes.desc') }}</span>
-      </template>
-      <div class="flex gap-2">
-        <FaButton size="sm" variant="outline" @click="extVisible = true">
-          <FaIcon name="i-lucide:plug-zap" class="mr-1" /> {{ $t('runtimes.attach') }}
-        </FaButton>
-        <FaButton size="sm" @click="openCreate">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('runtimes.create') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain>
-      <div class="mb-3 flex justify-end">
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
         <YdDockerNodeSelect />
-      </div>
-      <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <div v-for="r in runtimes" :key="r.id" class="rounded-lg border bg-background p-4">
-          <div class="flex items-start justify-between">
-            <div class="flex items-center gap-2">
-              <YdMorphIcon name="file-code" :size="22" class="text-indigo-500" />
-              <div>
-                <div class="flex items-center gap-1.5">
-                  <span class="font-medium">{{ r.name }}</span>
-                  <span
-                    class="rounded px-1.5 py-0.5 text-xs"
-                    :class="r.origin === 'external' ? 'bg-blue-500/10 text-blue-600' : 'bg-muted text-muted-foreground'"
-                  >
-                    {{ r.origin === 'external' ? $t('runtimes.originExternal') : $t('runtimes.originContainer') }}
-                  </span>
-                  <span class="rounded px-1.5 py-0.5 text-xs" :class="typeBadgeCls[r.type] || 'bg-muted text-muted-foreground'">
-                    {{ typeLabels[r.type] || r.type }} {{ r.version }}
-                  </span>
-                </div>
-                <div class="mt-0.5 max-w-64 truncate text-xs text-muted-foreground" :title="r.origin === 'external' ? r.fcgiAddr : (r.codeDir || r.containerName)">
-                  {{ r.origin === 'external' ? r.fcgiAddr : (r.codeDir || r.containerName) }}
-                  <span v-if="r.extensions?.length"> · {{ r.extensions.join(' / ') }}</span>
+        <template #actions>
+          <FaButton size="sm" variant="outline" @click="extVisible = true">
+            <FaIcon name="i-lucide:plug-zap" />{{ $t('runtimes.attach') }}
+          </FaButton>
+          <FaButton size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" />{{ $t('runtimes.create') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <div class="runtime-cards overscroll-contain flex-1 min-h-0 overflow-auto" tabindex="0" :aria-label="$t('runtimes.title')">
+        <div class="runtime-card-grid p-3 gap-3 grid items-start md:p-4 md:gap-4">
+          <div v-for="r in runtimes" :key="r.id" class="p-4 border rounded-lg bg-background">
+            <div class="flex gap-2 items-start justify-between">
+              <div class="flex gap-2 min-w-0 items-center">
+                <YdMorphIcon name="file-code" :size="22" class="text-indigo-500 shrink-0" />
+                <div class="min-w-0">
+                  <div class="flex flex-wrap gap-1.5 items-center">
+                    <span class="font-medium min-w-0 truncate" :title="r.name">{{ r.name }}</span>
+                    <span
+                      class="text-xs px-1.5 py-0.5 rounded"
+                      :class="r.origin === 'external' ? 'bg-blue-500/10 text-blue-600' : 'bg-muted text-muted-foreground'"
+                    >
+                      {{ r.origin === 'external' ? $t('runtimes.originExternal') : $t('runtimes.originContainer') }}
+                    </span>
+                    <span class="text-xs px-1.5 py-0.5 rounded" :class="typeBadgeCls[r.type] || 'bg-muted text-muted-foreground'">
+                      {{ typeLabels[r.type] || r.type }} {{ r.version }}
+                    </span>
+                  </div>
+                  <div class="text-xs text-muted-foreground mt-0.5 max-w-64 truncate" :title="r.origin === 'external' ? r.fcgiAddr : (r.codeDir || r.containerName)">
+                    {{ r.origin === 'external' ? r.fcgiAddr : (r.codeDir || r.containerName) }}
+                    <span v-if="r.extensions?.length"> · {{ r.extensions.join(' / ') }}</span>
+                  </div>
                 </div>
               </div>
+              <span class="text-xs px-2 py-0.5 rounded-full shrink-0" :class="statusMeta(r).cls" :title="r.status === 'error' ? r.message : ''">
+                {{ statusMeta(r).label }}
+              </span>
             </div>
-            <span class="shrink-0 rounded-full px-2 py-0.5 text-xs" :class="statusMeta(r).cls" :title="r.status === 'error' ? r.message : ''">
-              {{ statusMeta(r).label }}
-            </span>
-          </div>
-          <div v-if="r.status === 'error' && r.message" class="mt-2 line-clamp-2 rounded bg-red-500/5 px-2 py-1 font-mono text-xs text-red-600">
-            {{ r.message }}
-          </div>
-          <div class="mt-3 flex items-center justify-between border-t pt-3">
-            <span class="font-mono text-xs text-muted-foreground">{{ r.composeProject }}</span>
-            <div class="flex gap-1">
-              <FaButton variant="outline" size="sm" @click="manage(r)">{{ $t('runtimes.manage') }}</FaButton>
-              <FaButton v-if="r.origin !== 'external'" variant="outline" size="sm" @click="toggle(r)">
-                {{ r.running ? $t('common.stop') : $t('common.start') }}
-              </FaButton>
-              <FaButton variant="outline" size="sm" class="text-red-500!" @click="remove(r)">
-                {{ r.origin === 'external' ? $t('runtimes.detach') : $t('common.delete') }}
-              </FaButton>
+            <div v-if="r.status === 'error' && r.message" class="text-xs text-red-600 font-mono mt-2 px-2 py-1 rounded bg-red-500/5 line-clamp-2">
+              {{ r.message }}
+            </div>
+            <div class="mt-3 pt-3 border-t flex flex-wrap gap-2 items-center justify-between">
+              <span class="text-xs text-muted-foreground font-mono min-w-0 truncate" :title="r.composeProject">{{ r.composeProject }}</span>
+              <div class="ml-auto flex flex-wrap gap-1">
+                <FaButton variant="outline" size="sm" @click="manage(r)">
+                  {{ $t('runtimes.manage') }}
+                </FaButton>
+                <FaButton v-if="r.origin !== 'external'" variant="outline" size="sm" @click="toggle(r)">
+                  {{ r.running ? $t('common.stop') : $t('common.start') }}
+                </FaButton>
+                <FaButton variant="outline" size="sm" class="text-red-500!" @click="remove(r)">
+                  {{ r.origin === 'external' ? $t('runtimes.detach') : $t('common.delete') }}
+                </FaButton>
+              </div>
             </div>
           </div>
-        </div>
-        <div v-if="!runtimes.length && !loading" class="rounded-lg border p-10 text-center text-sm text-muted-foreground md:col-span-2 xl:col-span-3">
-          {{ $t('runtimes.empty') }}
+          <div v-if="!runtimes.length" class="text-sm text-muted-foreground p-10 text-center border rounded-lg col-span-full">
+            {{ $t(loading ? 'common.loading' : 'runtimes.empty') }}
+          </div>
         </div>
       </div>
-    </FaPageMain>
+    </YdTablePage>
 
     <!-- 详情抽屉 -->
     <FaDrawer v-model="drawerVisible" :title="current ? $t('runtimes.drawerTitle', { name: current.name }) : $t('runtimes.title')">
@@ -1427,3 +1419,9 @@ function removeBackup(file: string) {
     </FaModal>
   </div>
 </template>
+
+<style scoped>
+.runtime-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+</style>

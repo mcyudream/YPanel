@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import api from '@/api'
-import { rawApi } from '@/api'
-import { i18n } from '@/locales'
-
 import type { OnlineCheck } from '@/api/modules/selfupdate'
+import { useWebOS } from '@yudream/yudream-webos-vue'
+import api, { rawApi } from '@/api'
 import { selfUpdateApi } from '@/api/modules/selfupdate'
 import { useTaskJob } from '@/composables/useTaskJob'
+import { i18n } from '@/locales'
 
 interface UpdateFile {
   name: string
@@ -14,6 +13,8 @@ interface UpdateFile {
 }
 
 const router = useRouter()
+const route = useRoute()
+const os = useWebOS()
 
 defineOptions({
   name: 'SelfUpdateIndex',
@@ -31,6 +32,7 @@ const notesOpen = ref(false)
 async function checkOnline() {
   checking.value = true
   online.value = null
+  notesOpen.value = false
   try {
     online.value = await selfUpdateApi.check()
   }
@@ -137,6 +139,14 @@ async function load() {
   }
 }
 
+function openSecurity() {
+  if (route.path === '/desktop' && os.registry.get('manage-security')) {
+    os.wm.open('manage-security')
+    return
+  }
+  void router.push('/manage/security')
+}
+
 function apply(file: string) {
   const modal = useFaModal()
   modal.confirm({
@@ -180,74 +190,58 @@ onMounted(load)
 </script>
 
 <template>
-  <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <YdMorphIcon name="refresh-cw" :size="24" />
-          <span>{{ $t('selfupdate.page.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('selfupdate.page.desc', { dir: status?.channelDir || '/opt/ypanel/updates' }) }}</span>
-      </template>
-      <FaButton variant="outline" size="sm" @click="() => router.push('/manage/security')">
-        <FaIcon name="i-lucide:shield-check" class="mr-1" /> {{ $t('selfupdate.page.security') }}
-      </FaButton>
-      <FaButton variant="outline" size="sm" @click="load">
-        <FaIcon name="i-lucide:refresh-cw" class="mr-1" :class="loading ? 'animate-spin' : ''" /> {{ $t('common.refresh') }}
-      </FaButton>
-    </FaPageHeader>
-
-    <FaPageMain>
-      <div class="mb-4 flex items-center gap-2 rounded-lg border bg-background p-4">
-        <YdMorphIcon name="info" :size="18" class="text-primary" />
-        {{ $t('selfupdate.page.currentVersion') }}<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">{{ status?.currentVersion || '—' }}</code>
-      </div>
-
-      <!-- 在线更新（GitHub/Gitee 双源） -->
-      <div class="mb-4 rounded-lg border bg-background p-4">
-        <div class="flex flex-wrap items-center gap-2">
-          <FaIcon name="i-lucide:cloud-download" class="text-base text-primary opacity-70" />
-          <span class="font-medium">{{ $t('selfupdate.online.title') }}</span>
-          <span class="text-xs text-muted-foreground">{{ $t('selfupdate.online.desc') }}</span>
-          <FaButton class="ml-auto" size="sm" :loading="checking" @click="checkOnline">
-            <FaIcon name="i-lucide:search-check" class="mr-1" /> {{ $t('selfupdate.online.check') }}
+  <div class="yd-page-fill">
+    <YdTablePage>
+      <YdTableToolbar>
+        <span class="text-sm text-muted-foreground">{{ $t('selfupdate.page.currentVersion') }}</span>
+        <code class="text-sm font-mono px-1.5 py-0.5 rounded bg-muted break-all">{{ status?.currentVersion || '—' }}</code>
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="openSecurity">
+            <FaIcon name="i-lucide:shield-check" />{{ $t('selfupdate.page.security') }}
           </FaButton>
-          <YdSelect
-            v-if="online?.updatable"
-            v-model="upgradeSource"
-            :options="sourceOptions"
-            class="w-40"
-            button-class="w-full"
-          />
-          <FaButton
-            v-if="online?.updatable" size="sm" :loading="upgrading" @click="upgrade"
-          >
-            <FaIcon name="i-lucide:rocket" class="mr-1" /> {{ $t('selfupdate.online.upgradeTo', { version: online?.latest }) }}
+          <FaButton variant="outline" size="sm" :loading="loading" @click="load">
+            <FaIcon name="i-lucide:refresh-cw" />{{ $t('common.refresh') }}
           </FaButton>
-        </div>
-        <div v-if="online" class="mt-3 flex flex-col gap-2 text-sm">
-          <div class="flex flex-wrap items-center gap-2 text-xs">
-            <span>{{ $t('selfupdate.online.latest') }}: <code class="rounded bg-muted px-1.5 py-0.5 font-mono">{{ online.latest || '—' }}</code></span>
-            <span
-              v-for="src in online.sources" :key="src.source" class="rounded-full px-2 py-0.5"
-              :class="src.reachable ? (src.assetUrl ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600') : 'bg-muted text-muted-foreground'"
-              :title="src.error || ''"
+          <FaButton size="sm" :loading="checking" @click="checkOnline">
+            <FaIcon name="i-lucide:search-check" />{{ $t('selfupdate.online.check') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
+      <YdTableFrame>
+        <section v-if="online" class="p-3 border-b space-y-2" :aria-label="$t('selfupdate.online.title')">
+          <div v-if="online.updatable" class="flex flex-wrap gap-2 items-center">
+            <YdSelect
+              v-model="upgradeSource"
+              :options="sourceOptions"
+              button-class="w-36"
+              :aria-label="$t('selfupdate.online.source')"
+            />
+            <FaButton
+              size="sm" :loading="upgrading" @click="upgrade"
             >
-              {{ src.source === 'gitee' ? 'Gitee' : src.source === 'gitlab' ? 'GitLab' : 'GitHub' }}: {{ !src.reachable ? $t('selfupdate.online.unreachable') : src.assetUrl ? src.version : $t('selfupdate.online.noAsset') }}
-            </span>
-            <span v-if="online.currentIsDev" class="rounded-full bg-sky-500/10 px-2 py-0.5 text-sky-600">{{ $t('selfupdate.online.devVersion') }}</span>
-            <span v-else-if="!online.updatable && online.latest" class="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-600">{{ $t('selfupdate.online.upToDate') }}</span>
+              <FaIcon name="i-lucide:rocket" class="mr-1" /> {{ $t('selfupdate.online.upgradeTo', { version: online?.latest }) }}
+            </FaButton>
           </div>
-          <button v-if="online.sources.some(s => s.notes)" class="self-start text-xs text-primary" @click="notesOpen = !notesOpen">
-            {{ notesOpen ? $t('selfupdate.online.hideNotes') : $t('selfupdate.online.showNotes') }}
-          </button>
-          <pre v-if="notesOpen" class="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted/50 p-3 font-mono text-xs">{{ online.sources.find(s => s.notes)?.notes }}</pre>
-        </div>
-      </div>
+          <div class="text-sm flex flex-col gap-2">
+            <div class="text-xs flex flex-wrap gap-2 items-center">
+              <span>{{ $t('selfupdate.online.latest') }}: <code class="font-mono px-1.5 py-0.5 rounded bg-muted">{{ online.latest || '—' }}</code></span>
+              <span
+                v-for="src in online.sources" :key="src.source" class="px-2 py-0.5 rounded-full"
+                :class="src.reachable ? (src.assetUrl ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600') : 'bg-muted text-muted-foreground'"
+                :title="src.error || ''"
+              >
+                {{ src.source === 'gitee' ? 'Gitee' : src.source === 'gitlab' ? 'GitLab' : 'GitHub' }}: {{ !src.reachable ? $t('selfupdate.online.unreachable') : src.assetUrl ? src.version : $t('selfupdate.online.noAsset') }}
+              </span>
+              <span v-if="online.currentIsDev" class="text-sky-600 px-2 py-0.5 rounded-full bg-sky-500/10">{{ $t('selfupdate.online.devVersion') }}</span>
+              <span v-else-if="!online.updatable && online.latest" class="text-emerald-600 px-2 py-0.5 rounded-full bg-emerald-500/10">{{ $t('selfupdate.online.upToDate') }}</span>
+            </div>
+            <FaButton v-if="online.sources.some(s => s.notes)" variant="ghost" size="sm" class="self-start" :aria-expanded="notesOpen" @click="notesOpen = !notesOpen">
+              {{ notesOpen ? $t('selfupdate.online.hideNotes') : $t('selfupdate.online.showNotes') }}
+            </FaButton>
+            <pre v-if="notesOpen" class="text-xs font-mono p-3 rounded-md bg-muted/50 max-h-48 whitespace-pre-wrap break-words overflow-auto">{{ online.sources.find(s => s.notes)?.notes }}</pre>
+          </div>
+        </section>
 
-      <div class="overflow-x-auto rounded-lg border">
         <table class="w-full text-sm">
           <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
@@ -258,13 +252,15 @@ onMounted(load)
             </tr>
           </thead>
           <tbody>
-            <tr v-if="!status?.available?.length && !loading">
+            <tr v-if="!status?.available?.length">
               <td colspan="4" class="px-3 py-10 text-center text-muted-foreground">
-                {{ $t('selfupdate.table.empty', { dir: status?.channelDir || '' }) }}
+                {{ loading ? $t('common.loading') : $t('selfupdate.table.empty', { dir: status?.channelDir || '' }) }}
               </td>
             </tr>
             <tr v-for="f in status?.available || []" :key="f.name" class="border-t hover:bg-accent/30">
-              <td class="px-3 py-2 font-mono text-[13px]">{{ f.name }}</td>
+              <td class="text-[13px] font-mono px-3 py-2 break-all">
+                {{ f.name }}
+              </td>
               <td class="px-3 py-2 text-xs tabular-nums">{{ f.sizeMb.toFixed(1) }} MB</td>
               <td class="hidden px-3 py-2 text-xs tabular-nums text-muted-foreground md:table-cell">
                 {{ new Date(f.modTime).toLocaleString('zh-CN', { hour12: false }) }}
@@ -277,7 +273,7 @@ onMounted(load)
             </tr>
           </tbody>
         </table>
-      </div>
-    </FaPageMain>
+      </YdTableFrame>
+    </YdTablePage>
   </div>
 </template>

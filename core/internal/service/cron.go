@@ -37,14 +37,16 @@ type Cron struct {
 	Notif     *NotificationService // 计划任务失败站内通知
 	RBAC      *rbac.Service
 	Security  *SecuritySettingsService
+	AI        *AIService
 
-	mu        sync.Mutex
-	inner     *cron.Cron
-	entries   map[uint]scheduledEntry
-	running   sync.Map // task ID → struct{}
-	ctx       context.Context
-	cancel    context.CancelFunc
-	startedAt time.Time
+	mu              sync.Mutex
+	inner           *cron.Cron
+	entries         map[uint]scheduledEntry
+	running         sync.Map // task ID → struct{}
+	workflowCancels sync.Map // workflow run ID → context.CancelFunc
+	ctx             context.Context
+	cancel          context.CancelFunc
+	startedAt       time.Time
 }
 
 // logOutputCap 执行记录输出上限（64KB，尾部截取）。
@@ -233,11 +235,21 @@ func (c *Cron) queueRun(id uint, trigger string, actorID, version uint, now time
 		c.running.Delete(id)
 		return nil, err
 	}
-	go c.executeRun(t, *row)
+	if row.Workflow {
+		ctx, cancel := context.WithTimeout(c.ctx, time.Hour)
+		c.workflowCancels.Store(row.ID, cancel)
+		go func() {
+			defer cancel()
+			defer c.workflowCancels.Delete(row.ID)
+			c.executeRun(ctx, t, *row)
+		}()
+	} else {
+		go c.executeRun(c.ctx, t, *row)
+	}
 	return row, nil
 }
 
-func (c *Cron) executeRun(t model.CronTask, row model.CronTaskLog) {
+func (c *Cron) executeRun(ctx context.Context, t model.CronTask, row model.CronTaskLog) {
 	defer c.running.Delete(t.ID)
 	var output string
 	var runErr error
@@ -249,8 +261,6 @@ func (c *Cron) executeRun(t model.CronTask, row model.CronTaskLog) {
 		c.finishRun(t, row, output, runErr)
 	}()
 	if row.Workflow {
-		ctx, cancel := context.WithTimeout(c.ctx, 60*time.Minute)
-		defer cancel()
 		output, runErr = c.executeWorkflow(ctx, t, row)
 		return
 	}
@@ -493,6 +503,8 @@ func (c *Cron) finishRun(t model.CronTask, row model.CronTaskLog, output string,
 		status = TaskFailed
 		if c.ctx.Err() != nil {
 			status = "interrupted"
+		} else if row.Workflow && errors.Is(err, context.Canceled) {
+			status = TaskCanceled
 		}
 		if output != "" {
 			output += "\n"

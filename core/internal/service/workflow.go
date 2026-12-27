@@ -26,6 +26,8 @@ const (
 	workflowDBBackup   = "db_backup"
 	workflowSiteBackup = "site_backup"
 	workflowNotify     = "notify"
+	workflowCommand    = "command"
+	workflowAI         = "ai_instruction"
 	workflowStepLimit  = 12
 )
 
@@ -276,6 +278,9 @@ func (c *Cron) prepareWorkflow(ctx context.Context, caller rbac.Caller, t *model
 	steps := make([]dto.WorkflowStep, 0, len(req.Steps))
 	for i, specStep := range req.Steps {
 		step, err := normalizeWorkflowStep(specStep, node)
+		if err == nil && i == 0 && step.UsePreviousOutput {
+			err = scheduleBadRequest("第一步没有可引用的上一步输出")
+		}
 		if err == nil {
 			err = c.authorizeWorkflowStep(ctx, caller, step, false)
 		}
@@ -317,6 +322,33 @@ func normalizeWorkflowStep(input dto.WorkflowStep, defaultNode string) (dto.Work
 		if step.Title == "" || utf8.RuneCountInString(step.Title) > 128 || utf8.RuneCountInString(step.Message) > 500 {
 			return step, scheduleBadRequest("通知需要标题，正文最多 500 字")
 		}
+	case workflowCommand:
+		step.NodeID = input.NodeID
+		if step.NodeID == "" {
+			step.NodeID = defaultNode
+		}
+		step.Command = input.Command
+		if strings.TrimSpace(step.Command) == "" || len(step.Command) > 8192 || strings.ContainsRune(step.Command, 0) {
+			return step, scheduleBadRequest("请填写有效命令或脚本（最多 8192 字节）")
+		}
+		step.TimeoutSecs = input.TimeoutSecs
+		if step.TimeoutSecs == 0 {
+			step.TimeoutSecs = 300
+		}
+		if step.TimeoutSecs < 1 || step.TimeoutSecs > 3600 {
+			return step, scheduleBadRequest("命令超时需在 1 到 3600 秒之间")
+		}
+	case workflowAI:
+		step.NodeID = input.NodeID
+		if step.NodeID == "" {
+			step.NodeID = defaultNode
+		}
+		step.ProviderID, step.Model = input.ProviderID, strings.TrimSpace(input.Model)
+		step.Prompt = strings.TrimSpace(input.Prompt)
+		step.UsePreviousOutput = input.UsePreviousOutput
+		if step.ProviderID == 0 || step.Model == "" || len(step.Model) > 256 || step.Prompt == "" || len(step.Prompt) > 8192 {
+			return step, scheduleBadRequest("请选择已配置的模型并填写 AI 指令（最多 8192 字节）")
+		}
 	default:
 		return step, scheduleBadRequest("工作流步骤类型不受支持")
 	}
@@ -343,6 +375,10 @@ func (c *Cron) authorizeWorkflowStep(ctx context.Context, caller rbac.Caller, st
 		if read {
 			perm = "alert:read"
 		}
+	case workflowCommand:
+		perm = "terminal:access"
+	case workflowAI:
+		perm = "ai:use"
 	default:
 		return scheduleBadRequest("工作流步骤类型不受支持")
 	}
@@ -350,8 +386,16 @@ func (c *Cron) authorizeWorkflowStep(ctx context.Context, caller rbac.Caller, st
 		return errs.ErrForbidden
 	}
 	switch step.Type {
-	case workflowNodeCheck:
+	case workflowNodeCheck, workflowCommand:
 		return c.checkAutomationNode(caller, step.NodeID)
+	case workflowAI:
+		if err := c.checkAutomationNode(caller, step.NodeID); err != nil {
+			return err
+		}
+		if !read {
+			_, err := c.workflowAIProvider(step)
+			return err
+		}
 	case workflowDBBackup:
 		var instance model.DatabaseInstance
 		err := c.db.WithContext(ctx).Select("type", "owner_id").First(&instance, step.DatabaseID).Error
@@ -468,10 +512,37 @@ func (c *Cron) RunWorkflow(ctx context.Context, id uint) (*model.CronTaskLog, er
 func workflowInitialSteps(steps []dto.WorkflowStep) (string, error) {
 	runs := make([]dto.WorkflowStepRun, len(steps))
 	for i, step := range steps {
+		step.Command, step.Prompt = "", ""
 		runs[i] = dto.WorkflowStepRun{Index: i, Step: step, Status: "pending"}
 	}
 	b, err := json.Marshal(runs)
 	return string(b), err
+}
+
+func (c *Cron) CancelWorkflowRun(ctx context.Context, workflowID, runID uint) error {
+	caller, err := automationCaller(ctx, "workflow:write")
+	if err != nil {
+		return err
+	}
+	if _, err := c.workflowByID(ctx, caller, workflowID); err != nil {
+		return err
+	}
+	var row model.CronTaskLog
+	err = c.db.WithContext(ctx).Where("id = ? AND task_id = ? AND workflow = ?", runID, workflowID, true).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && !canManageWorkflowRun(caller, row) {
+		return automationNotFound(true)
+	}
+	if err != nil {
+		return err
+	}
+	if cancel, active := c.workflowCancels.Load(runID); active && row.EndAt == nil {
+		cancel.(context.CancelFunc)()
+	}
+	return nil
+}
+
+func canManageWorkflowRun(caller rbac.Caller, row model.CronTaskLog) bool {
+	return row.ActorID == caller.UserID || rbac.Match(caller.PermSet, rbac.Wildcard)
 }
 
 func (c *Cron) WorkflowRuns(ctx context.Context, id uint, page, size int) (dto.PageResp[dto.WorkflowRun], error) {
@@ -504,7 +575,10 @@ func (c *Cron) WorkflowRuns(ctx context.Context, id uint, page, size int) (dto.P
 			stepRun := &steps[i]
 			if c.authorizeWorkflowStep(ctx, caller, stepRun.Step, true) != nil {
 				stepRun.Step = dto.WorkflowStep{Type: stepRun.Step.Type}
-				stepRun.Output, entry.Output = "", ""
+				stepRun.Output, stepRun.Error, stepRun.ExitCode, entry.Output = "", "", nil, ""
+			}
+			if (stepRun.Step.Type == workflowCommand || stepRun.Step.Type == workflowAI) && !canManageWorkflowRun(caller, row) {
+				stepRun.Output, stepRun.Error, stepRun.ExitCode = "", "", nil
 			}
 			if row.EndAt != nil {
 				switch stepRun.Status {
@@ -516,7 +590,9 @@ func (c *Cron) WorkflowRuns(ctx context.Context, id uint, page, size int) (dto.P
 				}
 			}
 		}
-		items = append(items, dto.WorkflowRun{CronTaskLogItem: entry, ActorID: row.ActorID, Steps: steps})
+		_, active := c.workflowCancels.Load(row.ID)
+		canCancel := entry.Status == TaskRunning && active && canManageWorkflowRun(caller, row) && rbac.Match(caller.PermSet, "workflow:write")
+		items = append(items, dto.WorkflowRun{CronTaskLogItem: entry, ActorID: row.ActorID, CanCancel: canCancel, Steps: steps})
 	}
 	return dto.NewPageResp(total, items), nil
 }
@@ -526,26 +602,45 @@ func (c *Cron) executeWorkflow(ctx context.Context, t model.CronTask, row model.
 	if err := json.Unmarshal([]byte(row.Steps), &steps); err != nil {
 		return "", err
 	}
-	for i := range steps {
+	configured, err := workflowSteps(t)
+	if err != nil || len(configured) != len(steps) {
+		return "", fmt.Errorf("工作流快照与配置不一致")
+	}
+	for i, step := range configured {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		stepRun := &steps[i]
 		start := time.Now()
 		stepRun.StartAt, stepRun.Status = &start, TaskRunning
 		if err := c.saveWorkflowSteps(row.ID, steps); err != nil {
 			return "", err
 		}
-		output, err := c.performWorkflowStep(ctx, t, row.ActorID, stepRun.Step)
+		var previous *dto.WorkflowStepRun
+		if step.UsePreviousOutput && i > 0 {
+			previous = &steps[i-1]
+		}
+		output, err := c.performWorkflowStep(ctx, t, row.ActorID, step, stepRun, previous)
 		end := time.Now()
 		stepRun.EndAt, stepRun.Status, stepRun.Output = &end, TaskSuccess, truncText(maskSensitive(output), 4096)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if err != nil {
-			stepRun.Status, stepRun.Output = TaskFailed, truncText(maskSensitive(err.Error()), 4096)
+			stepRun.Status, stepRun.Error = TaskFailed, truncText(maskSensitive(err.Error()), 4096)
 			if c.ctx.Err() != nil {
 				stepRun.Status = "interrupted"
+			} else if errors.Is(err, context.Canceled) {
+				stepRun.Status = TaskCanceled
 			}
 		}
 		if saveErr := c.saveWorkflowSteps(row.ID, steps); saveErr != nil {
 			return "", saveErr
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			return "", fmt.Errorf("步骤 %d 执行失败", i+1)
 		}
 	}
@@ -560,7 +655,7 @@ func (c *Cron) saveWorkflowSteps(runID uint, steps []dto.WorkflowStepRun) error 
 	return c.db.Model(&model.CronTaskLog{}).Where("id = ? AND workflow = ?", runID, true).UpdateColumn("steps", string(b)).Error
 }
 
-func (c *Cron) performWorkflowStep(ctx context.Context, t model.CronTask, actorID uint, step dto.WorkflowStep) (string, error) {
+func (c *Cron) performWorkflowStep(ctx context.Context, t model.CronTask, actorID uint, step dto.WorkflowStep, run *dto.WorkflowStepRun, previous *dto.WorkflowStepRun) (string, error) {
 	caller, err := c.currentAutomationCaller(ctx, actorID)
 	if err != nil {
 		return "", err
@@ -574,7 +669,7 @@ func (c *Cron) performWorkflowStep(ctx context.Context, t model.CronTask, actorI
 	if err := c.authorizeWorkflowStep(ctx, caller, step, false); err != nil {
 		return "", err
 	}
-	if step.Type != workflowNodeCheck && c.Security != nil && c.Security.DangerLockEnabled() {
+	if step.Type != workflowNodeCheck && step.Type != workflowAI && c.Security != nil && c.Security.DangerLockEnabled() {
 		return "", errs.New(errs.CodeForbidden, "error.dangerLock", "危险操作锁定已开启，步骤未执行")
 	}
 	switch step.Type {
@@ -610,6 +705,32 @@ func (c *Cron) performWorkflowStep(ctx context.Context, t model.CronTask, actorI
 			return "", err
 		}
 		return "站内通知已发送", nil
+	case workflowCommand:
+		result, err := c.executeWorkflowCommand(ctx, step)
+		if err != nil {
+			return "", err
+		}
+		run.ExitCode = &result.ExitCode
+		if result.TimedOut {
+			return result.Output, fmt.Errorf("命令执行超时")
+		}
+		if result.ExitCode != 0 {
+			return result.Output, fmt.Errorf("命令返回非零退出码")
+		}
+		return result.Output, nil
+	case workflowAI:
+		var data string
+		if previous != nil {
+			if err := c.authorizeWorkflowStep(ctx, caller, previous.Step, true); err != nil {
+				return "", err
+			}
+			data = previous.Output
+		}
+		provider, err := c.workflowAIProvider(step)
+		if err != nil {
+			return "", err
+		}
+		return c.AI.executeWorkflowAI(rbac.WithCaller(ctx, caller), step, provider, data)
 	default:
 		return "", scheduleBadRequest("工作流步骤类型不受支持")
 	}

@@ -268,9 +268,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootRef">
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
+    <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <div class="flex flex-wrap gap-2 min-w-0 items-center">
           <FaButton variant="ghost" size="icon-sm" :title="$t('nodes.backToList')" @click="onBack">
             <FaIcon name="i-lucide:arrow-left" class="text-sm" />
           </FaButton>
@@ -284,21 +284,15 @@ onBeforeUnmount(() => {
             {{ node.online ? $t('nodes.online') : $t('nodes.offline') }}
           </span>
         </div>
-      </template>
-      <template #description>
-        <span>{{ [node?.os, node?.arch, node?.version, node?.addr].filter(Boolean).join(' · ') || $t('nodes.probe') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton variant="outline" size="sm" @click="goFiles">
-          <FaIcon name="i-lucide:folder-open" class="mr-1" /> {{ $t('nodes.filesTitle') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="goProcs">
-          <FaIcon name="i-lucide:cpu" class="mr-1" /> {{ $t('nodes.procsTitle') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain>
+        <template #actions>
+          <FaButton variant="outline" size="sm" @click="goFiles">
+            <FaIcon name="i-lucide:folder-open" class="mr-1" /> {{ $t('nodes.filesTitle') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="goProcs">
+            <FaIcon name="i-lucide:cpu" class="mr-1" /> {{ $t('nodes.procsTitle') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <!-- 实时概览 -->
       <div v-if="overview" class="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <div class="rounded-lg border p-3">

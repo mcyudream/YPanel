@@ -1169,6 +1169,10 @@ func (s *AIService) loadToolsDef(expanded map[string]bool, byMod map[string][]ai
 				if key == "" || key == aiModMeta {
 					continue
 				}
+				if _, unattended := ctx.Value(workflowAIContextKey{}).(workflowAIContext); unattended && key == "mcp" {
+					missing = append(missing, key)
+					continue
+				}
 				if !known[key] {
 					missing = append(missing, key)
 					continue
@@ -1235,8 +1239,12 @@ func (s *AIService) toolDefsFor(ctx context.Context, scenePath string, expanded 
 		defs = append(defs, byMod[key]...)
 	}
 	if mode == aiModeReadOnly {
+		_, unattended := ctx.Value(workflowAIContextKey{}).(workflowAIContext)
 		readonly := defs[:0]
 		for _, d := range defs {
+			if unattended && d.Name == "ask_user" {
+				continue
+			}
 			if d.Risk == aiRiskRead || d.Name == "load_tools" || d.Name == "ask_user" {
 				readonly = append(readonly, d)
 			}

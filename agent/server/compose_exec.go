@@ -143,7 +143,7 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	slog.Info("agent exec", "cmdPrefix", req.Command[:min(60, len(req.Command))], "timeout", req.TimeoutSecs)
+	slog.Info("agent exec", "timeout", req.TimeoutSecs)
 	out, err := execx.RunEnv(r.Context(), req.Command, req.Env, req.TimeoutSecs)
 	if err != nil {
 		writeErr(w, err)
@@ -161,7 +161,7 @@ func (s *Server) handleExecStream(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	slog.Info("agent exec stream", "cmdPrefix", req.Command[:min(60, len(req.Command))], "timeout", req.TimeoutSecs)
+	slog.Info("agent exec stream", "timeout", req.TimeoutSecs)
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, errs.Wrapc(errs.CodeFileOpFailed, "当前连接不支持流式响应"))

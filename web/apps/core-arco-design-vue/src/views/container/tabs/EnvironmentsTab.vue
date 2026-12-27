@@ -186,24 +186,14 @@ onMounted(load)
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex items-center gap-2">
-          <FaIcon name="i-lucide:server-cog" :size="22" />
-          <span>{{ $t('env.title') }}</span>
-        </div>
-      </template>
-      <template #description>
-        <span>{{ $t('env.desc') }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton size="sm" @click="openCreate">
-          <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('env.connect') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
     <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <template #actions>
+          <FaButton size="sm" @click="openCreate">
+            <FaIcon name="i-lucide:plus" class="mr-1" /> {{ $t('env.connect') }}
+          </FaButton>
+        </template>
+      </YdTableToolbar>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         <div
           v-for="e in envs" :key="e.id"

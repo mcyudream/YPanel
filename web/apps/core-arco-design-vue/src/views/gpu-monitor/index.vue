@@ -142,31 +142,22 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <FaPageHeader>
-      <template #title>
-        <div class="flex gap-2 items-center">
-          <FaIcon name="i-lucide:gpu" />{{ $t('menu.gpuMonitor') }}
-        </div>
-      </template>
-      <template #description>
-        {{ $t('overview.gpu.monitorDescription') }}
-      </template>
-      <FaButton v-if="allowed" variant="outline" :loading="busy" @click="refresh">
-        <FaIcon name="i-lucide:refresh-cw" class="mr-1" />{{ $t('overview.gpu.refresh') }}
-      </FaButton>
-    </FaPageHeader>
-
-    <div class="px-4 pb-4 space-y-3">
+    <FaPageMain main-class="max-md:p-3 space-y-3">
       <FaCard v-if="!allowed" role="status">
         {{ $t('overview.gpu.forbidden') }}
       </FaCard>
       <template v-else>
-        <div v-if="nodes.length" class="flex flex-wrap gap-3 items-center justify-between">
-          <p class="text-sm text-muted-foreground">
+        <YdTableToolbar class="px-0 pt-0">
+          <FaInput v-if="nodes.length" v-model="search" class="w-52!" :placeholder="$t('overview.gpu.search')" :aria-label="$t('overview.gpu.search')" />
+          <span v-if="nodes.length" class="text-sm text-muted-foreground">
             {{ $t('overview.gpu.summary', { online: onlineCount, total: nodes.length, gpus: gpuCount }) }}
-          </p>
-          <FaInput v-model="search" class="w-full sm:max-w-56" :placeholder="$t('overview.gpu.search')" :aria-label="$t('overview.gpu.search')" />
-        </div>
+          </span>
+          <template #actions>
+            <FaButton variant="outline" size="sm" :loading="busy" @click="refresh">
+              <FaIcon name="i-lucide:refresh-cw" />{{ $t('overview.gpu.refresh') }}
+            </FaButton>
+          </template>
+        </YdTableToolbar>
         <FaCard v-if="listFailed" role="status">
           {{ $t('overview.gpu.listFailed') }}
         </FaCard>
@@ -202,7 +193,7 @@ onBeforeUnmount(() => {
           </FaCard>
         </div>
       </template>
-    </div>
+    </FaPageMain>
   </div>
 </template>
 

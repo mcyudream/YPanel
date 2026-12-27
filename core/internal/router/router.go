@@ -353,6 +353,7 @@ func Setup(d *Deps) (*gin.Engine, error) {
 			authed.PUT("/workflows/:id/enabled", pm("workflow:write"), workflowAPI.SetEnabled)
 			authed.POST("/workflows/:id/run", pm("workflow:write"), workflowAPI.Run)
 			authed.GET("/workflows/:id/runs", pm("workflow:read"), workflowAPI.Runs)
+			authed.POST("/workflows/:id/runs/:runId/cancel", pm("workflow:write"), workflowAPI.CancelRun)
 			authed.DELETE("/workflows/:id", pm("workflow:write"), workflowAPI.Delete)
 
 			authed.GET("/database/instances", pm("db:read"), dbAPI.List)

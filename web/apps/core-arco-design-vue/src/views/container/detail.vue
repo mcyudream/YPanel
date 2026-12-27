@@ -216,9 +216,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootRef">
-    <FaPageHeader>
-      <template #title>
-        <div class="flex min-w-0 items-center gap-2.5">
+    <FaPageMain>
+      <YdTableToolbar class="mb-3 md:px-0 md:pt-0">
+        <div class="flex flex-wrap gap-2.5 min-w-0 items-center">
           <FaButton variant="ghost" size="icon-sm" :title="$t('container.detail.backToListTitle')" @click="onBack">
             <FaIcon name="i-lucide:arrow-left" class="text-base" />
           </FaButton>
@@ -229,43 +229,37 @@ onBeforeUnmount(() => {
             {{ tr(`container.state.${state}`) }}<span v-if="healthStatus" class="opacity-70">· {{ healthStatus }}</span>
           </span>
         </div>
-      </template>
-      <template #description>
-        <span class="font-mono text-xs">{{ image }} · {{ id }}</span>
-      </template>
-      <div class="flex items-center gap-2">
-        <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
-          <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
-        </FaButton>
-        <FaButton v-if="!running" size="sm" :loading="acting === 'start'" @click="action('start')">
-          {{ $t('common.start') }}
-        </FaButton>
-        <template v-else>
-          <FaButton variant="outline" size="sm" :loading="acting === 'stop'" @click="action('stop')">
-            {{ $t('common.stop') }}
+        <template #actions>
+          <FaButton variant="outline" size="icon-sm" :title="$t('common.refresh')" @click="load()">
+            <FaIcon name="i-lucide:refresh-cw" class="text-sm" :class="loading ? 'animate-spin' : ''" />
           </FaButton>
-          <FaButton variant="outline" size="sm" :loading="acting === 'restart'" @click="action('restart')">
-            {{ $t('common.restart') }}
+          <FaButton v-if="!running" size="sm" :loading="acting === 'start'" @click="action('start')">
+            {{ $t('common.start') }}
+          </FaButton>
+          <template v-else>
+            <FaButton variant="outline" size="sm" :loading="acting === 'stop'" @click="action('stop')">
+              {{ $t('common.stop') }}
+            </FaButton>
+            <FaButton variant="outline" size="sm" :loading="acting === 'restart'" @click="action('restart')">
+              {{ $t('common.restart') }}
+            </FaButton>
+          </template>
+          <FaButton
+            variant="outline" size="sm"
+            :class="composeManaged ? 'cursor-not-allowed opacity-50' : ''"
+            :disabled="composeManaged" :title="composeManaged ? $t('container.common.managedByCompose') : $t('container.detail.editContainerConfig')"
+            @click="!composeManaged && (editVisible = true)"
+          >
+            <FaIcon name="i-lucide:pencil" class="mr-1" /> {{ $t('common.edit') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" @click="openWorkspaceFiles">
+            <FaIcon name="i-lucide:square-terminal" class="mr-1" /> {{ $t('container.detail.terminalAndFiles') }}
+          </FaButton>
+          <FaButton variant="outline" size="sm" class="text-red-500!" @click="remove">
+            <FaIcon name="i-lucide:trash-2" class="mr-1" /> {{ $t('common.delete') }}
           </FaButton>
         </template>
-        <FaButton
-          variant="outline" size="sm"
-          :class="composeManaged ? 'cursor-not-allowed opacity-50' : ''"
-          :disabled="composeManaged" :title="composeManaged ? $t('container.common.managedByCompose') : $t('container.detail.editContainerConfig')"
-          @click="!composeManaged && (editVisible = true)"
-        >
-          <FaIcon name="i-lucide:pencil" class="mr-1" /> {{ $t('common.edit') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" @click="openWorkspaceFiles">
-          <FaIcon name="i-lucide:square-terminal" class="mr-1" /> {{ $t('container.detail.terminalAndFiles') }}
-        </FaButton>
-        <FaButton variant="outline" size="sm" class="text-red-500!" @click="remove">
-          <FaIcon name="i-lucide:trash-2" class="mr-1" /> {{ $t('common.delete') }}
-        </FaButton>
-      </div>
-    </FaPageHeader>
-
-    <FaPageMain>
+      </YdTableToolbar>
       <!-- 最近启动/重启失败原因（排障指引） -->
       <div v-if="lastErr && !running" class="mb-3 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-600 dark:border-red-800 dark:bg-red-950/30 dark:text-red-400">
         <div class="flex items-center gap-1.5 font-medium">
