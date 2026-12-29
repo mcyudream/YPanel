@@ -166,6 +166,10 @@ func Setup(d *Deps) (*gin.Engine, error) {
 			authed.GET("/app/permission", authAPI.AppPermission)
 			authed.POST("/auth/logout", authAPI.Logout)
 			authed.PUT("/auth/password", authAPI.ChangePassword)
+			// 个人外观是账号自助设置，始终以已登录用户为属主。
+			authed.GET("/auth/appearance", authAPI.Appearance)
+			authed.PUT("/auth/appearance", authAPI.SaveAppearance)
+			authed.GET("/auth/appearance/image/:version", authAPI.AppearanceImage)
 
 			authed.GET("/system/overview", pm("dashboard:read"), sysAPI.Overview)
 			authed.GET("/system/dashboard", pm("dashboard:read"), dashboardAPI.Dashboard)

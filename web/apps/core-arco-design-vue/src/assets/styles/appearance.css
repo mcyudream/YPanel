@@ -1,0 +1,101 @@
+.yd-classic-shell,
+.yd-desktop-shell {
+  --yd-bar-opacity: var(--yd-bar-level, 100%);
+  --yd-sidebar-opacity: var(--yd-sidebar-level, 100%);
+  --yd-panel-opacity: var(--yd-panel-level, 100%);
+  --yd-window-opacity: var(--yd-window-level, 100%);
+}
+
+:root[data-yd-accent] {
+  --primary: var(--yd-accent-channels);
+  --primary-foreground: var(--yd-accent-foreground);
+  --ring: var(--yd-accent-channels);
+  --yw-primary: var(--yd-accent-channels);
+  --yw-primary-foreground: var(--yd-accent-foreground);
+  --yw-ring: var(--yd-accent-channels);
+  --g-header-menu-active-bg: oklch(var(--primary));
+  --g-header-menu-active-color: oklch(var(--primary-foreground));
+  --g-main-sidebar-menu-active-bg: oklch(var(--primary));
+  --g-main-sidebar-menu-active-color: oklch(var(--primary-foreground));
+  --g-sub-sidebar-menu-active-bg: oklch(var(--primary));
+  --g-sub-sidebar-menu-active-color: oklch(var(--primary-foreground));
+}
+
+.yd-classic-wallpaper > .yd-appearance-backdrop {
+  position: fixed;
+}
+
+.yd-classic-wallpaper {
+  --yd-classic-content-bg: transparent;
+}
+
+:is([data-yd-bar-opacity], [data-yd-glass]) .yd-classic-shell {
+  --g-header-bg: color-mix(in oklab, oklch(var(--background)) var(--yd-bar-opacity), transparent);
+  --g-toolbar-bg: var(--g-header-bg);
+  --g-tabbar-bg: var(--g-header-bg);
+}
+
+:is([data-yd-sidebar-opacity], [data-yd-glass]) .yd-classic-shell {
+  --g-main-sidebar-bg: color-mix(in oklab, oklch(var(--background)) var(--yd-sidebar-opacity), transparent);
+  --g-sub-sidebar-bg: var(--g-main-sidebar-bg);
+}
+
+:is([data-yd-panel-opacity], [data-yd-glass]) :is(.yd-classic-shell, .yd-desktop-shell) .yp-page-main {
+  background-color: color-mix(in oklab, oklch(var(--card)) var(--yd-panel-opacity), transparent);
+}
+
+:is([data-yd-bar-opacity], [data-yd-glass]) .yd-desktop-shell .yw-menubar {
+  background-color: color-mix(in oklab, oklch(var(--yw-glass)) var(--yd-bar-opacity), transparent);
+}
+
+:is([data-yd-window-opacity], [data-yd-glass]) .yd-desktop-shell {
+  .yw-window {
+    background-color: color-mix(in oklab, var(--yw-window-bg) var(--yd-window-opacity), transparent);
+  }
+
+  .yw-window-body {
+    background-color: transparent;
+  }
+}
+
+[data-yd-glass] :is(.yd-classic-shell, .yd-desktop-shell) {
+  --yd-bar-opacity: calc(var(--yd-bar-level, 100%) * 0.84);
+  --yd-sidebar-opacity: calc(var(--yd-sidebar-level, 100%) * 0.88);
+  --yd-panel-opacity: calc(var(--yd-panel-level, 100%) * 0.9);
+  --yd-window-opacity: calc(var(--yd-window-level, 100%) * 0.88);
+
+  :is(.yd-classic-toolbar, .tabbar, .main-sidebar-container, .sub-sidebar-container, .yw-menubar, .yw-window-titlebar, .yp-page-main) {
+    background-image: linear-gradient(105deg, transparent 29%, rgb(255 255 255 / 55%) 50%, transparent 71%);
+    background-repeat: no-repeat;
+    background-position: 100% 0;
+    background-size: 300% 1px;
+    animation: yd-appearance-glint 14s ease-in-out infinite alternate;
+  }
+
+  :is(.yd-classic-toolbar, .tabbar, .main-sidebar-container, .sub-sidebar-container, .yw-menubar, .yw-window, .yp-page-main) {
+    backdrop-filter: blur(16px) saturate(1.28);
+  }
+
+  .main-sidebar-container > div {
+    background-color: transparent;
+  }
+}
+
+@keyframes yd-appearance-glint {
+  0%,
+  20% {
+    background-position-x: 100%;
+  }
+
+  80%,
+  100% {
+    background-position-x: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-yd-glass] :is(.yd-classic-shell, .yd-desktop-shell) :is(.yd-classic-toolbar, .tabbar, .main-sidebar-container, .sub-sidebar-container, .yw-menubar, .yw-window-titlebar, .yp-page-main) {
+    background-position-x: 50%;
+    animation: none;
+  }
+}

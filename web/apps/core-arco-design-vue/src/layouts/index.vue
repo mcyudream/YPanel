@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { useElementSize, useScroll } from '@vueuse/core'
+import AppearanceBackdrop from '@/components/YdAppearance/Backdrop.vue'
 import { useHotkeyBindings } from '@/hotkeys'
 import { useSlots } from '@/slots'
+import { useAppearanceStore } from '@/store/modules/appearance'
 import { cn } from '@/utils'
 import eventBus from '@/utils/eventBus'
 import AppSetting from './components/AppSetting/index.vue'
@@ -21,6 +23,8 @@ defineOptions({
 const routeInfo = useRoute()
 
 const appSettingsStore = useAppSettingsStore()
+const appearance = useAppearanceStore()
+const hasWallpaper = computed(() => appearance.active.background.kind !== 'default')
 const appKeepAliveStore = useAppKeepAliveStore()
 const appMenuStore = useAppMenuStore()
 const mainPage = useAppPage()
@@ -81,7 +85,7 @@ const isTopbarEnable = computed(() => true)
 
 // 标签栏是否显示
 const isTabbarEnable = computed(() => {
-  return false
+  return appSettingsStore.settings.topbar.tabbar
 })
 
 // 工具栏是否显示
@@ -124,7 +128,7 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
 
 <template>
   <div
-    class="layout h-full" :style="{
+    class="layout yd-classic-shell h-full" :class="{ 'yd-classic-wallpaper': hasWallpaper }" :style="{
       '--g-slots-layout-top-height': `${layoutTopHeight}px`,
       '--g-slots-layout-bottom-height': `${layoutBottomHeight}px`,
       '--g-header-actual-height': isHeaderEnable ? 'var(--g-header-height)' : '0px',
@@ -138,6 +142,7 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
       '--g-main-container-padding-bottom': `${fixedContentAfterAreaHeight}px`,
     }"
   >
+    <AppearanceBackdrop v-if="hasWallpaper" :background="appearance.active.background" :upload-url="appearance.activeUpload" />
     <div ref="layoutTopRef" class="slots-layout-top mx-auto bg-background w-full shadow-[-1px_0_0_0_oklch(var(--border)),1px_0_0_0_oklch(var(--border)),0_-1px_0_0_oklch(var(--border)),0_1px_0_0_oklch(var(--border))] transition-width-300 inset-t-0 fixed z-1030 empty:hidden">
       <Component :is="useSlots('layout-top')" />
     </div>
@@ -221,6 +226,8 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
 }
 
 .layout {
+  --g-tabbar-height: 36px;
+
   width: 100%;
   height: 100%;
   margin: 0 auto;
@@ -259,7 +266,7 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
     min-height: 100%;
     padding-inline-start: calc(var(--g-main-sidebar-actual-width) + var(--g-sub-sidebar-actual-width));
     overflow: auto;
-    background-color: var(--g-main-area-bg);
+    background-color: var(--yd-classic-content-bg, var(--g-main-area-bg));
     box-shadow: -1px 0 0 0 oklch(var(--border)), 1px 0 0 0 oklch(var(--border));
     transition: padding-inline-start 0.3s, padding 0.3s, background-color 0.15s, box-shadow 0.15s;
 
@@ -301,7 +308,7 @@ const enableAppSetting = import.meta.env.VITE_APP_SETTING
       padding-top: var(--g-main-container-padding-top, 0);
       margin: 0 auto;
       overflow: hidden;
-      background-color: var(--g-main-area-bg);
+      background-color: var(--yd-classic-content-bg, var(--g-main-area-bg));
       box-shadow: -1px 0 0 0 oklch(var(--border)), 1px 0 0 0 oklch(var(--border));
       transition: padding-top 0.3s, width 0.3s, background-color 0.15s, box-shadow 0.15s;
 

@@ -19,7 +19,8 @@ setupExtensions(router)
 // 未登录时入口路径保留（/入口 → 登录页）；登录后每次导航把 /入口#/x 重写为 /#/x。
 router.afterEach(() => {
   if (localStorage.getItem('token') && location.pathname !== '/') {
-    window.history.replaceState(null, '', '/' + location.hash)
+    const appearance = new URLSearchParams(location.search).get('appearance') === 'default' ? '?appearance=default' : ''
+    window.history.replaceState(null, '', `/${appearance}${location.hash}`)
   }
 })
 

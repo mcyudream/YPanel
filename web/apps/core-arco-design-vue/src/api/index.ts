@@ -27,7 +27,7 @@ export const rawApi = axios.create({
 
 rawApi.interceptors.request.use((request) => {
   const appAccountStore = useAppAccountStore()
-  if (request.headers && appAccountStore.isLogin) {
+  if (request.headers && appAccountStore.isLogin && request.headers.Authorization === undefined) {
     request.headers.Authorization = `Bearer ${appAccountStore.token}`
   }
   return request
@@ -56,7 +56,7 @@ function handleBizError(code: number, message: string, silent?: boolean) {
   else if (!silent) {
     useFaToast().error(message || '操作失败')
   }
-  return Promise.reject({ code, message })
+  return Promise.reject(Object.assign(new Error(message), { code, message }))
 }
 
 api.interceptors.response.use(

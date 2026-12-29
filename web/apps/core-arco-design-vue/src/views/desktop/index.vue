@@ -8,42 +8,42 @@ import type { AppDefinition, MenuItem } from '@yudream/yudream-webos-core'
 import {
   useAppsStore,
   useWindowsStore,
-  YwControlCenter,
   YwDesktop,
   YwDock,
   YwLaunchpad,
   YwMenubar,
   YwNotificationCenter,
   YwQuickLaunch,
-  YwSettingsApp,
   YwWidgetGallery,
 } from '@yudream/yudream-webos-arco'
 import {
   shortcuts,
   useAppRegistry,
   useMenuBar,
-  useSystemSettings,
   useWebOS,
   WebOSProvider,
 } from '@yudream/yudream-webos-vue'
 import { computed, defineComponent, h, markRaw, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { appIconSrc, storeApi } from '@/api/modules/store'
+import AppearanceBackdrop from '@/components/YdAppearance/Backdrop.vue'
+import AppearanceMenu from '@/components/YdAppearance/Menu.vue'
 import YdWebBrowser from '@/components/YdWebBrowser/index.vue'
 import TaskCenter from '@/layouts/components/Topbar/Toolbar/TaskCenter/index.vue'
 import { i18n } from '@/locales'
+import { useAppearanceStore } from '@/store/modules/appearance'
 import ContainerAppDetailApp from './apps/ContainerAppDetailApp.vue'
 
 import ContainerDetailApp from './apps/ContainerDetailApp.vue'
 import FileApp from './apps/FileApp.vue'
 import NodeDetailApp from './apps/NodeDetailApp.vue'
 import ProcessesApp from './apps/ProcessesApp.vue'
+import SettingsApp from './apps/SettingsApp.vue'
 import SiteDetailApp from './apps/SiteDetailApp.vue'
 import TerminalApp from './apps/TerminalApp.vue'
 import TextEditorApp from './apps/TextEditorApp.vue'
 import { YwEmbedKey } from './embed'
 import { lastFocusedWin } from './focus-scene'
-import { wallpapers } from './wallpapers'
 import ClockWidget from './widgets/ClockWidget.vue'
 import DiskWidget from './widgets/DiskWidget.vue'
 import DockerWidget from './widgets/DockerWidget.vue'
@@ -59,7 +59,7 @@ const router = useRouter()
 const windowsStore = useWindowsStore()
 const registry = useAppRegistry()
 const { setSystemMenus } = useMenuBar()
-const theme = useSystemSettings()
+const appearance = useAppearanceStore()
 const os = useWebOS()
 const appsStore = useAppsStore()
 
@@ -74,7 +74,6 @@ watch(() => windowsStore.focusedId, (id) => {
 
 const showQuickLaunch = ref(false)
 const showLaunchpad = ref(false)
-const showControlCenter = ref(false)
 const showNotificationCenter = ref(false)
 const showWidgetGallery = ref(false)
 
@@ -155,13 +154,14 @@ const manageApps: AppDefinition[] = [
 /** 管理域注册开关：与经典菜单权限同口径（未启用账号体系时视为有权限） */
 const isAdminAccount = useAppAuth().auth(['admin'])
 
-/** 系统设置（webos 原生：壁纸/强调色/深浅/关于）：仅右键「系统设置…」入口可达 */
+/** 个人外观与桌面应用设置。 */
 const settingsApp: AppDefinition = {
   id: 'settings',
   name: i18n.global.t('desktop.apps.settings'),
   icon: 'i-lucide-settings',
-  component: markRaw(YwSettingsApp),
+  component: markRaw(SettingsApp),
   category: 'system',
+  defaultSize: { width: 840, height: 670 },
   dock: { showInDock: false },
   desktop: { show: false },
 }
@@ -194,9 +194,10 @@ const pinnedDockIds = ['overview', 'file', 'terminal', 'container', 'database', 
 /** Alt+数字 一键打开/聚焦的高频应用序列（与 Dock 固定一致） */
 const launchSlots = ['overview', 'file', 'terminal', 'container', 'database', 'sites', 'store', 'ai']
 
-/** 内置壁纸（随资产打包）+ 默认渐变兜底；壁纸选择在控制中心，随系统设置持久化 */
+/** 桌面未配置背景时使用内置渐变。 */
 const defaultWallpaper = { src: 'linear-gradient(160deg, #0f172a 0%, #1e293b 45%, #334155 100%)' }
-const currentWallpaper = computed(() => theme.settings.wallpaper ?? defaultWallpaper)
+const hasWallpaper = computed(() => appearance.active.background.kind !== 'default')
+const wallpaperStyle = computed(() => hasWallpaper.value ? { background: 'transparent' } : undefined)
 
 // 置空 menubar 的默认菜单组。注意该 prop 不能在模板里写字面量空数组——
 // UnoCSS 会把源码里的字面量提取为候选类名并生成非法 CSS（Unclosed bracket）
@@ -208,6 +209,7 @@ const systemMenus: MenuItem[] = [
     label: i18n.global.t('desktop.menu.system'),
     submenu: [
       { id: 'back-classic', label: i18n.global.t('desktop.menu.backClassic'), action: () => backToClassic() },
+      { id: 'appearance', label: i18n.global.t('desktop.apps.settings'), action: () => os.wm.open('settings') },
       { id: 'export-layout', label: i18n.global.t('desktop.menu.syncLayoutNow'), action: () => syncLayoutNow() },
       { id: 'import-layout', label: i18n.global.t('desktop.importLayout'), action: () => importLayout() },
     ],
@@ -395,9 +397,6 @@ function backToClassic() {
 }
 
 onMounted(() => {
-  // 恢复持久化的主题/强调色/壁纸（scope: system）
-  void theme.load()
-
   // 桌面右键「编辑小组件」→ 打开画廊（添加/管理；移除与调尺寸在小组件右键菜单）
   window.addEventListener('webos:widgets:edit', () => {
     showWidgetGallery.value = true
@@ -487,7 +486,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <WebOSProvider :wallpaper="currentWallpaper">
+  <WebOSProvider :wallpaper="defaultWallpaper" class="yd-desktop-shell" :style="wallpaperStyle">
+    <AppearanceBackdrop v-if="hasWallpaper" :background="appearance.active.background" :upload-url="appearance.activeUpload" />
     <YwMenubar title="YPanel" :show-clock="true" :fallback-menus="noFallbackMenus" @logoclick="showLaunchpad = true">
       <template #tray>
         <TaskCenter />
@@ -496,22 +496,16 @@ onBeforeUnmount(() => {
           <span>{{ $t('desktop.tray.classicPanel') }}</span>
         </span>
         <i class="yw-tray-icon i-lucide-search" :title="$t('desktop.tray.focusSearch')" @click="showQuickLaunch = true" />
-        <i class="yw-tray-icon i-lucide-layout-grid" :title="$t('desktop.tray.controlCenter')" @click="showControlCenter = !showControlCenter" />
+        <AppearanceMenu desktop @open="os.wm.open('settings')" />
       </template>
     </YwMenubar>
 
-    <YwDesktop :wallpaper="currentWallpaper" />
+    <YwDesktop :wallpaper="defaultWallpaper" :style="wallpaperStyle" />
 
     <YwDock :drop-apps="['terminal', 'file']" @show-quicklaunch="showQuickLaunch = true" @file-drop="onDockFileDrop" />
 
     <YwQuickLaunch v-if="showQuickLaunch" @close="showQuickLaunch = false" />
     <YwLaunchpad v-if="showLaunchpad" @close="showLaunchpad = false" />
-    <YwControlCenter
-      v-if="showControlCenter"
-      :wallpapers="wallpapers"
-      :current-wallpaper="theme.settings.wallpaper?.src ?? null"
-      @close="showControlCenter = false"
-    />
     <YwNotificationCenter v-if="showNotificationCenter" @close="showNotificationCenter = false" />
     <YwWidgetGallery v-if="showWidgetGallery" @close="showWidgetGallery = false" />
   </WebOSProvider>

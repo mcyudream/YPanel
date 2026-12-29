@@ -1,6 +1,7 @@
 import ai from './ai'
 import aiAssistant from './aiAssistant'
 import alert from './alert'
+import appearance from './appearance'
 import automation from './automation'
 import certs from './certs'
 // zh-CN 语言包聚合：按域拆分，新增词条先查 common，再入对应域文件
@@ -40,6 +41,7 @@ import tools from './tools'
 import vpn from './vpn'
 
 export default {
+  appearance,
   common,
   menu,
   layout,

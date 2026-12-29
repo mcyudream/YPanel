@@ -1,15 +1,18 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+import apiSettings from '@/api/modules/settings'
+import AiFloatLayer from '@/components/AiFloatLayer.vue'
+import { useAppearanceRuntime } from '@/composables/useAppearanceRuntime'
 import { useEventBus } from '@/composables/useEventBus'
+import { i18n, initLocale } from '@/locales'
 import dayjs from '@/utils/dayjs'
 import { ua } from '@/utils/ua'
-import { useI18n } from 'vue-i18n'
-import { i18n, initLocale } from '@/locales'
-import apiSettings from '@/api/modules/settings'
 import Provider from './ui/provider/index.vue'
-import AiFloatLayer from '@/components/AiFloatLayer.vue'
 import 'dayjs/locale/zh-cn'
 
 const route = useRoute()
+
+useAppearanceRuntime()
 
 const appSettingsStore = useAppSettingsStore()
 const appAccountStore = useAppAccountStore()

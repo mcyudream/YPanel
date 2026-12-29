@@ -9,7 +9,7 @@ defineOptions({
 </script>
 
 <template>
-  <div class="bg-[var(--g-toolbar-bg)] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] h-[var(--g-toolbar-height)] items-center relative">
+  <div class="yd-classic-toolbar bg-[var(--g-toolbar-bg)] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] h-[var(--g-toolbar-height)] items-center relative">
     <div class="start-side pe-8 ps-2 flex h-full min-w-0 items-center of-hidden">
       <StartSide />
     </div>

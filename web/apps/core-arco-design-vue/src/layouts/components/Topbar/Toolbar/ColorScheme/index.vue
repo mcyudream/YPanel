@@ -1,13 +1,25 @@
 <script setup lang="ts">
+import { useAppearanceShortcuts } from '@/composables/useAppearanceShortcuts'
+import { useAppearanceStore } from '@/store/modules/appearance'
+
 defineOptions({
   name: 'ToolbarColorScheme',
 })
 
+const props = defineProps<{ local?: boolean }>()
+
 const appSettingsStore = useAppSettingsStore()
+const appearance = useAppearanceStore()
+const { update } = useAppearanceShortcuts()
 
 function toggleColorScheme(event: MouseEvent) {
+  const theme = appSettingsStore.currentColorScheme === 'dark' ? 'light' : 'dark'
+  if (props.local) {
+    appSettingsStore.setColorScheme(theme)
+    return
+  }
   if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    appSettingsStore.currentColorScheme && appSettingsStore.setColorScheme(appSettingsStore.currentColorScheme === 'dark' ? 'light' : 'dark')
+    void update({ theme })
     return
   }
   const target = event.target as HTMLElement
@@ -23,7 +35,7 @@ function toggleColorScheme(event: MouseEvent) {
   const referR = Math.hypot(innerWidth, innerHeight) / Math.SQRT2
   const ratioR = (100 * endRadius) / referR
   const transition = document.startViewTransition(async () => {
-    appSettingsStore.currentColorScheme && appSettingsStore.setColorScheme(appSettingsStore.currentColorScheme === 'dark' ? 'light' : 'dark')
+    await update({ theme })
     await nextTick()
   })
   transition.ready.then(() => {
@@ -42,12 +54,12 @@ function toggleColorScheme(event: MouseEvent) {
         pseudoElement: appSettingsStore.currentColorScheme === 'light' ? '::view-transition-new(root)' : '::view-transition-old(root)',
       },
     )
-  })
+  }).catch(() => {})
 }
 </script>
 
 <template>
-  <FaButton variant="ghost" size="icon-sm" @click="toggleColorScheme">
+  <FaButton variant="ghost" size="icon-sm" :disabled="appearance.recovery || (!local && !appearance.ready)" :aria-label="$t('appearance.themeLabel')" @click="toggleColorScheme">
     <FaIcon
       :name="{
         light: 'i-ri:sun-line',

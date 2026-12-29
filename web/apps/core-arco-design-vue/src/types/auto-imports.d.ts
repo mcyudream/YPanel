@@ -95,6 +95,9 @@ declare global {
   const useAppSettingsStore: typeof import('../store/modules/app/settings').useAppSettingsStore
   const useAppTabbar: typeof import('../composables/app/tabbar').useAppTabbar
   const useAppTabbarStore: typeof import('../store/modules/app/tabbar').useAppTabbarStore
+  const useAppearanceRuntime: typeof import('../composables/useAppearanceRuntime').useAppearanceRuntime
+  const useAppearanceShortcuts: typeof import('../composables/useAppearanceShortcuts').useAppearanceShortcuts
+  const useAppearanceStore: typeof import('../store/modules/appearance').useAppearanceStore
   const useAttrs: typeof import('vue').useAttrs
   const useCssModule: typeof import('vue').useCssModule
   const useCssVars: typeof import('vue').useCssVars

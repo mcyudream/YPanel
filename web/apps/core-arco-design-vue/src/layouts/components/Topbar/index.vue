@@ -36,8 +36,8 @@ watch(scrollOnHide, (val) => {
     <div
       v-if="enable" ref="topbarRef" class="flex flex-col w-full shadow-[0_1px_0_0_oklch(var(--border))] transition-transform-300"
     >
-      <Tabbar v-if="enableTabbar" class="z-2" />
-      <Toolbar v-if="enableToolbar" class="z-1" />
+      <Toolbar v-if="enableToolbar" class="z-2" />
+      <Tabbar v-if="enableTabbar" class="z-1" />
     </div>
   </Transition>
 </template>

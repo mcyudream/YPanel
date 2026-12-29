@@ -26,6 +26,9 @@ const account = ref<string>()
 
 function handleLogin() {
   const data = diffTwoObj(settingsDefault, appSettingsStore.settings)
+  if (data.theme) {
+    delete data.theme.colorScheme
+  }
   router.push(redirect.value).then(() => {
     if (Object.keys(data).length > 0) {
       appSettingsStore.updateSettings(data)
@@ -55,7 +58,7 @@ function handleLogin() {
         />
       </FaButton>
     </FaDropdown>
-    <ColorScheme v-if="appSettingsStore.settings.toolbar.colorScheme" />
+    <ColorScheme v-if="appSettingsStore.settings.toolbar.colorScheme" local />
   </div>
   <div class="login-box" :class="layoutAlign">
     <div class="login-banner">

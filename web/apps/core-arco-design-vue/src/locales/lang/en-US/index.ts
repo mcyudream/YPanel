@@ -1,6 +1,7 @@
 import ai from './ai'
 import aiAssistant from './aiAssistant'
 import alert from './alert'
+import appearance from './appearance'
 import automation from './automation'
 import certs from './certs'
 // en-US language pack aggregation: split by domain; check common before creating new keys
@@ -40,6 +41,7 @@ import tools from './tools'
 import vpn from './vpn'
 
 export default {
+  appearance,
   common,
   menu,
   layout,
